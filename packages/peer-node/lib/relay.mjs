@@ -194,7 +194,8 @@ export function openRelay({ directory, invite = '', clock = Date.now }) {
   installIdle(db)
   installSessions(db)
   const serverId = db.prepare("SELECT value FROM settings WHERE key='id'").get().value
-  const info = { protocol, orderProtocol: 1, orderNamespace: 'pn32', serverId, leaseMs, inviteRequired: Boolean(invite) }
+  const info = { protocol, orderProtocol: 1, orderNamespace: 'pn32', wakeProtocol: 'peernode.duplex/1',
+    serverId, leaseMs, inviteRequired: Boolean(invite) }
   function lookup(id) {
     const row = db.prepare('SELECT identity FROM nodes WHERE id=?').get(id)
     return row && JSON.parse(row.identity)

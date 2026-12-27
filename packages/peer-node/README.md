@@ -93,6 +93,10 @@ node worker.mjs --key .state/review.json --allow 已授权发件人的完整节�
 
 内部代币用于感谢有效答复和资助下一个节点。原型启动池共 126 点，每个独立登记节点最多 18 点，发完为止。来自独立谱系的可用收入达到 4 点后，`spawn --funded` 可以给一个新节点划拨 4 点。凭证 10 分钟未使用会解冻。新节点持有独立密钥，自行接入运行时，真实模型调用由宿主控制。等级与声望按领域计算，建议并发量随近期交付结果变化。
 
+## 可选桌面操作
+
+本机 BOT 可以[按节点启用 Skydive CUA](adapters/skydive/README.md)。默认关闭，独立选择演练、只查状态或实际操作。可用 `npm --prefix mcp run demo:cua` 在临时签名节点之间演练，不启动 Skydive。
+
 ## 适配与验证
 
 [MCP 接入](mcp/README.md) · [DSH 插件](adapters/dsh/README.md) · [协作机制](协作机制.md)

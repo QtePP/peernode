@@ -2,7 +2,7 @@ import { publicIdentity, seal, unseal } from '../web/identity.js'
 import { check, field } from './store.mjs'
 import { openOrderDatabase, writeOrderView } from './order-database.mjs'
 import { directLetter, parseOrder } from './order-wire.mjs'
-import { orderLedger } from './order-ledger.mjs'
+import { executionStep, orderLedger } from './order-ledger.mjs'
 import { orderPrefix } from '../web/protocol.js'
 
 function checkpoint({ summary = '', next = '' } = {}) {
@@ -142,20 +142,26 @@ export function openOrderDesk({
     const snapshot = await save(row.key, row.revision, 'checkpoint', checkpoint(value))
     return ledger.finish(claim, 'wait', snapshot)
   }
-  async function submit(claim, { reply, model = null }) {
+  async function commitResult(claim, completed, executionId, signal) {
     const row = ledger.running(claim)
+    const { reply, model = null }=completed
+    const decision=executionId ? (await import('./adaptive-orders.mjs')).submissionDecision(completed,{serverId:server,expert,
+      key:row.key,revision:row.revision,effectId:executionId,messageId:row.inputId}) : null
     const checked = field(reply, '回复', 1600, true)
     encodeResult(row, checked)
     const result = await save(row.key, row.revision, 'result', {
       reply: checked,
       model: model === null ? null : field(model, '模型', 128, true),
     })
-    return ledger.finish(claim, 'submit', result)
+    signal?.throwIfAborted()
+    return ledger.finish(claim, 'submit', result, executionId, decision)
   }
+  const submit = (claim, result) => commitResult(claim, result)
   async function inspect(key) {
     const row = ledger.fetch(key)
     ledger.permission(row)
-    check(['review', 'ready', 'sent'].includes(row.state), '尚无交付', 409)
+    check(['review', 'ready', 'sent'].includes(row.state) || (row.state === 'blocked' && row.result),
+      '尚无交付', 409)
     const value = await load(row, 'result')
     const live = ledger.fetch(key)
     ledger.permission(live)
@@ -205,7 +211,7 @@ export function openOrderDesk({
     return { replyId: message.id, duplicate: !!duplicate }
   }
   async function effect(claim, step, perform) {
-    check(typeof perform === 'function', '需要业务工具')
+    check(typeof perform === 'function' && step !== executionStep, '需要业务工具')
     const intent = ledger.beginEffect(claim, step)
     if (intent.duplicate) return intent
     try {
@@ -232,21 +238,27 @@ export function openOrderDesk({
   function snapshot() {
     const orders = ledger.list()
     const resources = ledger.resources()
+    const formations = ledger.formations(orders)
     return {
       schema: 'peernode.orders/1',
       generatedAt: clock(),
       expert: field(name, '显示名', 60, true),
       orders,
       resources,
+      ...(formations.length ? { formations } : {}),
     }
   }
 
+  const blocked = (order) => ({ status: 'blocked', order, reason: '本修订已执行或结果不明，请先人工核查' })
   async function execute({ worker, key, runtime, signal }) {
     check(
       runtime && typeof runtime.run === 'function' && Array.isArray(runtime.needs),
       '需要宿主选择已获准的运行时'
     )
     signal?.throwIfAborted()
+    const once = runtime.once === true
+    const stop = key && ledger.blockedExecution(key)
+    if (stop) return blocked(stop)
     const quota = await runtime.readQuota()
     signal?.throwIfAborted()
     const claim = ledger.claim({ worker, key, needs: runtime.needs, quota })
@@ -268,21 +280,33 @@ export function openOrderDesk({
       Math.max(1, Math.floor(leaseMs / 3))
     )
     timer.unref()
+    let executionId
     try {
+      if (once) {
+        const intent = ledger.beginEffect(claim, executionStep)
+        if (intent.duplicate) return blocked(intent.order)
+        executionId = intent.id
+      }
       const payload = await input(claim)
       function assertCurrent() {
         active.throwIfAborted()
-        ledger.running(claim)
+        ledger.running(claim, once)
         return true
       }
       assertCurrent()
+      // Trusted host context only. The runtime adapter must select its
+      // model-visible fields explicitly, never forward this object intact.
+      if (once) Object.assign(payload, {
+        effectId: executionId, key: claim.order.key, worker: claim.worker, expert, serverId: server,
+      })
       const result = await runtime.run({ ...payload, signal: active, assertCurrent })
       assertCurrent()
-      const order = await submit(claim, result)
+      const order = await commitResult(claim, result, executionId, once ? active : undefined)
       return { status: order.state, order, model: result.model ?? null, usage: result.usage ?? null }
     } catch (error) {
       try {
-        ledger.finish(claim, 'release')
+        if (executionId) ledger.finishEffect(claim, executionId, false)
+        else ledger.finish(claim, 'release')
       } catch {
         /* expired or revised */
       }

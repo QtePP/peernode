@@ -13,7 +13,13 @@
     "./quota": "./lib/pool.mjs",
     "./orders": "./lib/order-desk.mjs",
     "./order-runtime": "./lib/order-runtime.mjs",
+    "./organization": "./lib/organization.mjs",
     "./bot-adapter": "./adapters/bot-adapter/index.mjs",
+    "./session-bots": "./lib/session-bots.mjs",
+    "./peer-wake": "./lib/peer-wake.mjs",
+    "./wake-host": "./lib/wake-host.mjs",
+    "./wake-relay": "./lib/wake-relay.mjs",
+    "./wake-provider": "./lib/wake-provider.mjs",
     "./triage": "./adapters/bot-adapter/triage.mjs"
   },
   "engines": {
@@ -25,7 +31,7 @@
     "node": "node cli.mjs",
     "orders": "node orders.mjs",
     "test:adapters": "node --test adapters/codex/*.test.mjs adapters/dsh/*.test.mjs adapters/bot-adapter/*.test.mjs",
-    "test:runtime-daemon": "node --test runtime-daemon/runtime-daemon.test.mjs"
+    "test:runtime-daemon": "node --test runtime-daemon/*.test.mjs"
   },
   "dependencies": {
     "jose": "6.2.18"

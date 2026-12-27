@@ -1,6 +1,7 @@
 import { channelFor, check, field, page, peer, tags } from './store.mjs'
 import { validateSealed } from '../web/identity.js'
 import { exchangeCards, known } from './cards.mjs'
+import {createHash} from 'node:crypto'
 
 function deliveries(db, id) {
   return db.prepare('SELECT target,ackedAt FROM delivery WHERE message=? ORDER BY rowid').all(id)
@@ -26,6 +27,12 @@ function project(db, viewer, row) {
     }
   }
   if (involved) message.hops = hops
+  // Only participants see this routing indication. Do not expose the
+  // request ID (which can include a business reference) or any message body.
+  if (involved && row.mode === 'private' && /^(?:pn-wake-request-|pn-wake-result-)/.test(row.requestId)) {
+    message.wakeKind = row.requestId.startsWith('pn-wake-request-') ? 'request' : 'result'
+    message.wakeKeyHash = createHash('sha256').update(row.requestId).digest('hex')
+  }
   // The relay knows the request namespace even if the forwarding UI claims
   // a different speaker in encrypted text. Never expose raw request IDs.
   if (involved && row.mode === 'private' && row.requestId.startsWith('plaza3888-')) message.bridged = true

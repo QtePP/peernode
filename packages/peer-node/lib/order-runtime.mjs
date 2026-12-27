@@ -70,7 +70,7 @@ function fresh(measuredAt, now) {
   return Number.isSafeInteger(measuredAt) && measuredAt >= 0 && measuredAt <= now && now - measuredAt < 60_000
 }
 
-function checkQuota(quota, scope, model, provider, now) {
+export function checkQuota(quota, scope, model, provider, now) {
   if (scope === 'inference') {
     requireValue(budgetGate(quota, now).allowed, 'quota')
     return
