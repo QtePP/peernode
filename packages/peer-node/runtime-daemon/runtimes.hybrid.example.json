@@ -1,0 +1,56 @@
+{
+  "relayUrl": "http://127.0.0.1:3889",
+  "reportUrl": "",
+  "port": 3894,
+  "maxConcurrency": 4,
+  "maxNodeConcurrency": 2,
+  "localMaxConcurrency": 2,
+  "pollIntervalMs": 800,
+  "_comment": "Canary only (port 3894). Never merge into production 3893 runtimes.json. Primary local backend = llama-server on 127.0.0.1:18080 serving Qwen3.6-27B (alias qwen3.6-27b), parallel slots 2. Port 8080 is not listening on the Mac. ds4 has no verified endpoint/weights yet.",
+  "nodes": [
+    {
+      "slug": "hybrid-qwen-llama-canary",
+      "name": "Hybrid · Qwen3.6-27B llama-server Canary",
+      "runtime": "hybrid-local",
+      "adapter": "hybrid-local",
+      "localBackend": "llama-server",
+      "localBaseUrl": "http://127.0.0.1:18080/v1",
+      "localModel": "qwen3.6-27b",
+      "localTimeoutMs": 120000,
+      "localHealthTimeoutMs": 2000,
+      "localMaxTokens": 512,
+      "circuitFailureThreshold": 1,
+      "circuitOpenMs": 30000,
+      "streamForTtft": true,
+      "qcEnabled": true,
+      "qcModel": "gemini-neon-task",
+      "qcMinScore": 70,
+      "qcTimeoutMs": 90000,
+      "fallbackOnQcFail": true,
+      "localFallback": {
+        "localBackend": "ollama",
+        "localBaseUrl": "http://127.0.0.1:11434/v1",
+        "localModel": "qwen2.5:1.5b",
+        "timeoutMs": 60000
+      },
+      "maxNodeConcurrency": 2,
+      "localMaxConcurrency": 2,
+      "registerOnPlaza": false
+    },
+    {
+      "slug": "hybrid-ollama-degraded-canary",
+      "name": "Hybrid · Ollama qwen2.5:1.5b (degraded secondary)",
+      "runtime": "hybrid-local",
+      "adapter": "hybrid-local",
+      "localBackend": "ollama",
+      "localBaseUrl": "http://127.0.0.1:11434/v1",
+      "localModel": "qwen2.5:1.5b",
+      "localTimeoutMs": 60000,
+      "qcEnabled": true,
+      "qcModel": "gemini-neon-task",
+      "maxNodeConcurrency": 1,
+      "localMaxConcurrency": 1,
+      "registerOnPlaza": false
+    }
+  ]
+}
