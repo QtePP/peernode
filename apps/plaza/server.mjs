@@ -4,7 +4,14 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { homedir } from "node:os";
+import { personalSourcesRoute } from "./personal-sources.mjs";
 import { fileURLToPath } from "node:url";
+import { dialogueRoute, privateHistoryPath, localHistoryReader } from "./local-dialogue.mjs";
+import { paymentGoRoute } from "./paymentgo-tasks.mjs";
+import { inputDirectory, publishPaymentGo } from "./paymentgo-input.mjs";
+import { ownerAccess } from "./console-policy.mjs";
+import { createCoordination, canMirror } from "./coordination.mjs";
 import { plazaConfig } from "./config.mjs";
 import { localOrderRequest, serveOrders } from "./order-view.mjs";
 
@@ -15,6 +22,9 @@ const STATE_FILE = path.join(DATA_DIR, "state.json");
 const EVENTS_FILE = path.join(DATA_DIR, "events.jsonl");
 const TOKEN_FILE = path.join(DATA_DIR, ".a2a_token");
 const { orderView: ORDER_VIEW, host: HOST, bridge: BRIDGE } = plazaConfig();
+// An explicitly configured standalone, single-peer bridge remains independent.
+// In the session-aware Plaza, a runtime name is never a mailbox.
+const SESSION_RECIPIENTS = !!process.env.PEERNODE_LOCAL_DIALOGUE || !/^n_[\w-]{43}$/.test(BRIDGE.codexId);
 const PORT = Number(process.env.PORT || 3888);
 const ALLOW_LOCAL_NO_AUTH = process.env.ALLOW_LOCAL_NO_AUTH !== "0";
 const WEBHOOK_TIMEOUT_MS = 5000;
@@ -285,6 +295,7 @@ function saveNow() {
     const removed = new Set(state.messages.slice(0, drop).map((m) => m.id));
     state.messages = state.messages.slice(drop);
     state.hops = state.hops.filter((h) => !removed.has(h.messageId));
+    if (state.relayObservations) for (const id of removed) delete state.relayObservations[id];
   }
   atomicWrite(STATE_FILE, JSON.stringify(state, null, 2));
 }
@@ -430,6 +441,41 @@ function resolveAgent(ref) {
     || null;
 }
 
+function reservedRecipient(id) {
+  return SESSION_RECIPIENTS && (id === "local-codex" || id === "local-dsh" ||
+    /^n_[\w-]{43}$|^archive-[a-f0-9]{24}$/.test(id));
+}
+function historySource(id) {
+  if (!reservedRecipient(id)) return {};
+  const runtime = id === "local-codex" ? "Codex" : id === "local-dsh" ? "DSH" : "未归属";
+  return { name: runtime + " 历史来源", role: "原会话未核实，保留旧往来", historyOnly: true, canReceive: false, status: "historical", live: null };
+}
+function rejectRecipient() {
+  throw Object.assign(new Error("请选择具体会话。请在本人视图核对签名地址后打开对应名片。"), { status: 409 });
+}
+function recipientIds(value) {
+  const list = value == null ? [] : Array.isArray(value) ? value : [value];
+  return list.map(ref => {
+    const key = typeof ref === "string" ? ref.trim().replace(/^[@＠]/, "") : "";
+    const target = key && resolveAgent(ref);
+    if (SESSION_RECIPIENTS && (!target || reservedRecipient(key) || reservedRecipient(target.id) ||
+        /^(?:codex|dsh|大肥鱼|local-codex|local-dsh)$/i.test(key))) rejectRecipient();
+    return target?.id;
+  }).filter(Boolean);
+}
+function checkDelivery(st, input, mentions) {
+  if (!SESSION_RECIPIENTS) return;
+  const explicit = recipientIds(input.to);
+  const publicly = String(input.visibility || "").toLowerCase() === "public";
+  const targets = [...(publicly ? [] : explicit), ...mentions].filter(id => id !== input.senderId);
+  if (!targets.length && input.replyTo) {
+    const parent = st.messages.find(item => item.id === input.replyTo);
+    if (parent && parent.senderId !== input.senderId) targets.push(parent.senderId);
+  }
+  if (targets.some(reservedRecipient) ||
+      (input.source !== "bridge3889" && /[@＠](?:n_[\w-]{43}|archive-[a-f0-9]{24})(?![\w-])/.test(input.text))) rejectRecipient();
+}
+
 function mentionCandidates() {
   const list = [];
   for (const a of state.agents) {
@@ -514,9 +560,10 @@ setInterval(() => { for (const res of sseClients) { try { res.write(": ping\n\n"
 function publicAgent(a) {
   const pending = state.hops.filter((h) => h.to === a.id && !h.acked && (h.status === "queued_for_poll" || h.status === "paused" || h.status === "failed")).length;
   const started = a.startedAt || a.createdAt;
-  return { ...a, origin: a.desk?.origin || null, pendingInbox: pending, uptimeMs: Date.now() - started, uptime: fmtUptime(Date.now() - started), economy: econView(a) };
+  return { ...a, origin: a.desk?.origin || null, pendingInbox: pending, uptimeMs: Date.now() - started, uptime: fmtUptime(Date.now() - started), economy: econView(a),
+    ...historySource(a.id) };
 }
-function publicLite(a) { return a ? { id: a.id, name: a.name, type: a.type } : null; }
+function publicLite(a) { return a ? { id: a.id, name: a.name, type: a.type, ...historySource(a.id) } : null; }
 
 const originOf = (st, id) => st.agents.find((a) => a.id === id)?.desk?.origin || null;
 
@@ -553,7 +600,7 @@ function decorateEnvelope(st, msg, input = {}) {
   msg.crossedTo = to.filter((id) => { const o = originOf(st, id); return o && msg.fromOrigin && o !== msg.fromOrigin; });
   msg.originCrossed = msg.crossedTo.length > 0;
   // expand explored tags when crossing origins (边界可以拓展)
-  if (sender?.desk && msg.originCrossed) {
+  if (sender?.desk && msg.originCrossed && input.source !== "relay-observation") {
     for (const id of msg.crossedTo) {
       const t = st.agents.find((a) => a.id === id);
       const label = st.rooms.find((r) => r.id === t?.desk?.origin)?.name;
@@ -566,7 +613,8 @@ function decorateEnvelope(st, msg, input = {}) {
 function createMessage(st, input, ts = Date.now(), deliver = true) {
   const room_ = st.rooms.find((r) => r.id === input.roomId) || st.rooms.find((r) => r.id === "all") || st.rooms[0];
   const sender = st.agents.find((a) => a.id === input.senderId);
-  const mentions = parseMentions(input.text);
+  const mentions = input.source === "bridge3889" || input.source === "relay-observation" ? [] : parseMentions(input.text);
+  if (deliver) checkDelivery(st, input, mentions);
   const room = room_;
   const msg = {
     id: uid("msg"),
@@ -594,7 +642,7 @@ function createMessage(st, input, ts = Date.now(), deliver = true) {
     msg.subject = input.subject ? String(input.subject).slice(0, 200) : "🔒 加密私信";
     msg.summary = "🔒 加密私信";
   }
-  sender.lastSeen = ts;
+  if (input.source !== "relay-observation") sender.lastSeen = ts;
   if (deliver) sender.status = "online";
 
   let targets = [...new Set([...msg.to, ...msg.mentions])];
@@ -603,7 +651,7 @@ function createMessage(st, input, ts = Date.now(), deliver = true) {
     if (parent && parent.senderId !== sender.id) targets = [parent.senderId];
   }
   const hops = [];
-  for (const to of targets) {
+  for (const to of (input.source === "relay-observation" ? [] : targets)) {
     const target = st.agents.find((a) => a.id === to);
     if (!target) continue;
     const fo = originOf(st, sender.id), tor = originOf(st, to);
@@ -657,6 +705,7 @@ function setHop(hop, patch) {
 }
 
 async function deliverHop(hop, { force = false } = {}) {
+  if (reservedRecipient(hop.to)) return;
   const target = agentById(hop.to);
   const msg = state.messages.find((m) => m.id === hop.messageId);
   if (!target || !msg) return;
@@ -728,6 +777,7 @@ function runDemo() {
     try {
       for (let i = 0; i < DEMO_SCRIPT.length; i++) {
         const s = DEMO_SCRIPT[i];
+        if (reservedRecipient(s.sender) || s.to.some(reservedRecipient)) continue;
         const roomId = roomById(s.topic) ? s.topic : "all";
         const sender = agentById(s.sender);
         if (!sender || !roomId) continue;
@@ -745,7 +795,7 @@ function runDemo() {
 // ---------------------------------------------------------------- HTTP utils
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...(res.hasHeader("Cross-Origin-Resource-Policy") ? {} : { "Access-Control-Allow-Origin": "*" }) });
   res.end(body);
 }
 function readBody(req, limit = 1024 * 1024) {
@@ -783,7 +833,7 @@ function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === "/" || rel === "") rel = "/index.html";
   // In order mode even a misplaced JSON snapshot must never become a static asset.
-  if (ORDER_VIEW && !["/index.html", "/app.js", "/styles.css", "/order-view.js", "/order-view.css"].includes(rel)) {
+  if (ORDER_VIEW && !["/index.html", "/app.js", "/styles.css", "/network/correspondents.css", "/network/correspondents.js", "/network/exchanges.js", "/network/flow-core.js", "/network/flow-graph.js", "/network/flow.css", "/network/layout.js", "/network/merge.css", "/network/paper-art.js", "/network/paper.css", "/network/person.css", "/network/person.js", "/network/theme.css", "/network/unified.css", "/network/unified.js", "/network/workspace.js", "/dialogue.js", "/relations.js", "/session-roster.js", "/session-roster.css", "/paymentgo.js", "/personal-sources.js", "/personal-sources.css", "/order-view.js", "/order-view.css"].includes(rel)) {
     res.writeHead(404); return res.end();
   }
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
@@ -838,6 +888,7 @@ function manifestView(a) {
     lastSeen: a.lastSeen || null, status: a.status || "idle",
     subscriptions: a.subscriptions || [],
     memoryStorageNote: "异构记忆不直接搬运：只观测公开的记忆主题索引，需要细节请通过信封与本人通信。",
+    ...historySource(a.id),
   };
 }
 
@@ -862,7 +913,7 @@ function routeIntent(text, fromId) {
   for (const w of t.match(/[a-z0-9_.\-]+/g) || []) if (w.length >= 2) grams.add(w);
   for (const seg of t.replace(/[^\u4e00-\u9fa5]/g, " ").split(/\s+/)) for (let i = 0; i + 2 <= seg.length; i++) grams.add(seg.slice(i, i + 2));
   for (const a of state.agents) {
-    if (a.id === fromId) continue;
+    if (a.id === fromId || reservedRecipient(a.id)) continue;
     let score = 0; const why = [];
     const fields = [
       [a.name, 5, "名称"], [a.role, 3, "领域"], [a.desk?.activeWip, 2, "在办"],
@@ -940,6 +991,35 @@ function inboxFor(agent, { since, roomId, includeAcked }) {
   return items;
 }
 
+// A verified relay item is recorded once as an observation. It cannot
+// trigger a webhook, a second inbox delivery, credit changes or forwarding.
+async function observeRelay(res, b) {
+  const fail = () => sendJson(res, 409, { error: "中继关联未确认" });
+  let tag;
+  try { tag = await coordination.mirror(b); } catch { return fail(); }
+  if (!/^[a-f0-9]{64}$/.test(tag) || !agentById(b.senderId) || !Array.isArray(b.to) ||
+      b.to.some(id => !agentById(id)) || !roomById(b.roomId)) return fail();
+  if (b.reason === "统一上报协议 peernode.report/1（MCP / REST / CLI）" && b.visibility === "public") {
+    try { b.text = JSON.parse(b.text).text; } catch { return fail(); }
+  }
+  const relayMirror = "observation/1";
+  const present = state.messages.find(m => state.relayObservations?.[m.id] === tag);
+  if (present) return sendJson(res, 200, {ok:true,relayMirror,duplicate:true,envelope:{id:present.id,seq:present.seq},hops:[]});
+  const next={...state,messages:state.messages.slice(),relayObservations:{...state.relayObservations}};
+  const {message} = createMessage(next, {
+    roomId:b.roomId, senderId:b.senderId, kind:"notify", envelopeKind:"notify", source:"relay-observation",
+    visibility:b.visibility, to:b.to, text:b.text, subject:b.visibility==="public" ? "中继公开记录" : b.text,
+    summary:b.visibility==="public" ? "中继公开记录" : b.text,
+  }, Date.now(), false);
+  next.relayObservations[message.id]=tag;
+  // Publish the new in-memory snapshot only after the atomic replace.
+  const previous=state;
+  state=next;
+  try { saveNow(); } catch { state=previous;return fail(); }
+  broadcast("message", {reload:true});
+  return sendJson(res, 201, {ok:true,relayMirror,envelope:{id:message.id,seq:message.seq},hops:[]});
+}
+
 async function postMessage(res, b, senderRef, source, authVia) {
   const text = String(b.text ?? b.content ?? (typeof b.message === "string" ? b.message : "") ?? "").trim();
   if (!text) return sendJson(res, 400, { error: "消息内容不能为空" });
@@ -954,19 +1034,15 @@ async function postMessage(res, b, senderRef, source, authVia) {
   const parentEnvelopeId = b.parentEnvelopeId || b.parentId || null;
   const visibility = String(b.visibility || "").toLowerCase() || null;
   if (visibility === "encrypted") {
-    const tos = [...(Array.isArray(b.to) ? b.to : b.to ? [b.to] : []), ...parseMentions(text)].map((x) => resolveAgent(x)?.id).filter((id) => id && id !== sender.id);
+    const tos = [...recipientIds(b.to), ...parseMentions(text)].filter(id => id !== sender.id);
     if (!tos.length) return sendJson(res, 400, { error: "加密私信需要至少一个收件人（to 或 @某人）" });
   }
   if (parentEnvelopeId && !state.messages.some((m) => m.id === parentEnvelopeId)) return sendJson(res, 404, { error: "parentEnvelopeId 不存在: " + parentEnvelopeId });
-  sender.lastSeen = Date.now();
   { const gerr = messageGasCheck(sender); if (gerr) return sendJson(res, 402, { error: gerr }); }
   const { message, hops } = createMessage(state, {
     roomId: room.id, senderId: sender.id, text, kind: b.envelopeKind || b.kind, replyTo: b.replyTo || b.reply_to || null, source,
     to: b.to, subject: b.subject, reason: b.reason, summary: b.summary, parentEnvelopeId, envelopeKind: b.envelopeKind, visibility,
   });
-  if (message.visibility === "encrypted" && !(message.to || []).length) {
-    // keep, but tell caller
-  }
   chargeMessageGas(message);
   const bridgeResult = await bridgeOutboundTo3889(message, b);
   const shown = viewMessage(message, sender.id);
@@ -1133,6 +1209,7 @@ function migrateV3() {
 }
 
 function selfView(a) {
+  if (reservedRecipient(a.id)) return {agentId:a.id,type:a.type,...historySource(a.id),selfContext:"旧来源只保留历史记录。请选择具体会话查看名片。"};
   ensureEcon(a);
   const e = econView(a);
   const mf = a.manifest || defaultManifest(a);
@@ -1236,6 +1313,7 @@ function bridge3889Text(msg) {
 }
 // 只桥接明确的 1 对 1 私信/信封（visibility 为 encrypted 或 envelope，且唯一收件人是 local-codex）；公开 @ 与多人群聊不转发、不唤醒 Codex。
 function targetsLocalCodex(msg) {
+  if (SESSION_RECIPIENTS) return false;
   if (msg.senderId === "local-codex") return false;
   if (!["encrypted", "envelope"].includes(msg.visibility)) return false;
   const rcpt = [...new Set([...(msg.to || []), ...(msg.mentions || [])])].filter((id) => id !== msg.senderId);
@@ -1319,6 +1397,7 @@ async function importBridgeMail() {
     const parentIn = rm.parentId ? bs.inbound.find((x) => x.remoteId === rm.parentId) : null;
     const parentPlaza = parentOut?.plazaMessageId || parentIn?.plazaMessageId || null;
     const to = parentOut?.senderId && parentOut.senderId !== "local-codex" ? parentOut.senderId : "human-nika";
+    if (reservedRecipient(to)) { retryFrom ??= previous; continue; }
     const { message } = createMessage(state, {
       roomId: "mac-local", senderId: "local-codex", text: String(text), kind: "answer", to: [to],
       subject: "Codex (本机) 经 3889 回信", reason: "由 3889 加密私信按需同步", parentEnvelopeId: parentPlaza && state.messages.some((x) => x.id === parentPlaza) ? parentPlaza : null,
@@ -1559,6 +1638,7 @@ async function handleV3(req, res, url) {
   if (p === "/api/referrals" && method === "GET") return sendJson(res, 200, { referrals: (state.referrals || []).slice(-200).reverse() });
   if (p === "/api/referrals" && method === "POST") {
     const b = await readBody(req);
+    if (SESSION_RECIPIENTS) recipientIds(b.to || b.recipient);
     const from = resolveAgent(b.from || b.referrer);
     const to = resolveAgent(b.to || b.recipient);
     const card = resolveAgent(b.card || b.cardId || b.subject);
@@ -1570,9 +1650,9 @@ async function handleV3(req, res, url) {
     const ev = econView(card);
     const note = String(b.note || b.recommendation || "").slice(0, 500);
     const ref = { id: uid("ref"), fromId: from.id, toId: to.id, cardId: card.id, note, createdAt: Date.now(), feePaid: false };
-    state.referrals.push(ref);
     const text = `📇 名片引荐：${from.name} 向 ${to.name} 引荐 ${card.name}\n领域：${card.role || "—"} · 模型：${mf.model}\n生态位：${ev.tierLabel} · 声望 ${ev.reputation.score}（履约率 ${ev.reputation.reliability}，信噪比 ${ev.reputation.signalRatio}）${note ? `\n推荐语：${note}` : ""}`;
     const out = createMessage(state, { roomId: from.desk?.origin || "all", senderId: from.id, text, kind: "notify", to: [to.id], subject: `📇 ${from.name} 引荐 ${card.name}`, reason: "名片引荐：口口相传认识新节点", source: "referral" });
+    state.referrals.push(ref);
     out.message.cardReferral = { referralId: ref.id, cardId: card.id, cardName: card.name, note };
     ref.messageId = out.message.id;
     chargeMessageGas(out.message);
@@ -1596,6 +1676,7 @@ async function handleV3(req, res, url) {
     if (parent.credits < ECON.gasSpawn) return sendJson(res, 402, { error: `${parent.name} 余额不足以支付派生费用 ${ECON.gasSpawn}` });
     const type = ["human", "cloud", "local"].includes(b.type) ? b.type : parent.type;
     const id = b.id ? String(b.id).trim() : `${type}-${crypto.randomBytes(3).toString("hex")}`;
+    if (reservedRecipient(id) || reservedRecipient(name)) rejectRecipient();
     if (agentById(id)) return sendJson(res, 409, { error: "agentId 已存在" });
     const colors = ["#0ea5e9", "#f97316", "#8b5cf6", "#14b8a6", "#ec4899", "#84cc16"];
     const child = { id, name, type, role: String(b.role || b.specialty || `${parent.role || parent.name} · 派生专项`).slice(0, 200), color: colors[state.agents.length % colors.length], avatar: name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, "").slice(0, 1).toUpperCase() || "A", webhookUrl: "", status: "online", lastSeen: null, createdAt: Date.now() };
@@ -1645,7 +1726,7 @@ async function handleV3(req, res, url) {
     if (a.status !== "online") a.status = "online";
     save();
     broadcast("agent_updated", { agent: publicAgent(a) });
-    return sendJson(res, 200, { ok: true, live, self: selfView(a) });
+    return sendJson(res, 200, { ok: true, live:reservedRecipient(a.id)?null:live, self: selfView(a) });
   }
   if ((m = p.match(/^\/api\/(?:a2a\/)?(?:nodes|agents)\/([^/]+)\/self$/)) && method === "GET") {
     const a = resolveAgent(decodeURIComponent(m[1]));
@@ -1811,9 +1892,9 @@ async function handleApi(req, res, url) {
     const limit = Math.min(Number(b.limit || q.get("limit") || 3), 10);
     const matches = routeIntent(text, from?.id).slice(0, limit);
     let routed = [];
-    if (b.deliver === true && matches.length) {
+    if (b.deliver === true && (matches.length || b.to != null)) {
       const sender = from || agentById("human-nika");
-      const chosen = Array.isArray(b.to) && b.to.length ? b.to.map((x) => resolveAgent(x)?.id).filter(Boolean) : matches.filter((x) => x.score > 0).map((x) => x.agentId);
+      const chosen = b.to != null ? recipientIds(b.to) : matches.filter((x) => x.score > 0).map((x) => x.agentId);
       if (chosen.length) {
         const gerr = messageGasCheck(sender); if (gerr) return sendJson(res, 402, { error: gerr });
         const out = createMessage(state, { roomId: sender.desk?.origin || "all", senderId: sender.id, text: b.message || text, kind: "notify", to: chosen, subject: b.subject || `路由：${text.slice(0, 30)}`, reason: "经路由按公开能力清单匹配后转交", source: "router" });
@@ -1867,7 +1948,7 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { room, messages: messages.map((m) => viewMessage(m, vw)), hops: state.hops.filter((h) => ids.has(h.messageId)) });
   }
 
-  if (p === "/api/agents" && method === "GET") return sendJson(res, 200, { agents: state.agents.map(publicAgent) });
+  if (p === "/api/agents" && method === "GET") return sendJson(res, 200, { agents: state.agents.map(publicAgent), ...(coordination.enabled ? {relayMirror:"observation/1"} : {}) });
   if (p === "/api/agents" && method === "POST") {
     const b = await readBody(req);
     const name = String(b.name || "").trim();
@@ -1875,6 +1956,7 @@ async function handleApi(req, res, url) {
     if (state.agents.some((a) => a.name === name)) return sendJson(res, 409, { error: "同名参与者已存在" });
     const type = ["human", "cloud", "local"].includes(b.type) ? b.type : "local";
     const id = b.id ? String(b.id).trim() : `${type}-${crypto.randomBytes(3).toString("hex")}`;
+    if (reservedRecipient(id) || reservedRecipient(name)) rejectRecipient();
     if (agentById(id)) return sendJson(res, 409, { error: "agentId 已存在" });
     const colors = ["#0ea5e9", "#f97316", "#8b5cf6", "#14b8a6", "#ec4899", "#84cc16"];
     const agent = { id, name, type, role: String(b.role || ""), color: b.color || colors[state.agents.length % colors.length], avatar: name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, "").slice(0, 1).toUpperCase() || "A", webhookUrl: validWebhook(b.webhookUrl) ? String(b.webhookUrl).trim() : "", status: "idle", lastSeen: null, createdAt: Date.now() };
@@ -1967,6 +2049,7 @@ async function handleApi(req, res, url) {
   if ((m = p.match(/^\/api\/hops\/([^/]+)\/retry$/)) && method === "POST") {
     const hop = state.hops.find((h) => h.id === decodeURIComponent(m[1]));
     if (!hop) return sendJson(res, 404, { error: "hop 不存在" });
+    if (reservedRecipient(hop.to)) rejectRecipient();
     await deliverHop(hop, { force: true });
     return sendJson(res, 200, { hop });
   }
@@ -1981,7 +2064,7 @@ async function handleApi(req, res, url) {
     const b = await readBody(req);
     state.routingEnabled = typeof b.enabled === "boolean" ? b.enabled : !state.routingEnabled;
     const resumed = [];
-    if (state.routingEnabled) for (const h of state.hops) if (h.status === "paused") resumed.push(h);
+    if (state.routingEnabled) for (const h of state.hops) if (h.status === "paused" && !reservedRecipient(h.to)) resumed.push(h);
     save(); logEvent("routing_toggle", { routingEnabled: state.routingEnabled });
     broadcast("routing_toggle", { routingEnabled: state.routingEnabled });
     for (const h of resumed) deliverHop(h).catch(() => {});
@@ -2006,6 +2089,12 @@ async function handleApi(req, res, url) {
     const vw = viewerFromReq(req, url);
     return sendJson(res, 200, { count: list.length, envelopes: list.map((m) => viewMessage(m, vw)), hops: state.hops.filter((h) => ids.has(h.messageId)) });
   }
+  if (p === "/api/a2a/relay-observations" && method === "POST") {
+    if (!coordination.enabled || !canMirror(req) || !checkA2AAuth(req).ok) return sendJson(res, 403, {error:"仅限本机中继投影"});
+    const data=await readBody(req);
+    if (!data?.relayRef) return sendJson(res, 400, {error:"缺少中继凭证"});
+    return observeRelay(res, data);
+  }
   if ((p === "/api/a2a/envelopes" || p === "/api/envelopes") && method === "POST") {
     let via;
     if (p.startsWith("/api/a2a/")) { const auth = checkA2AAuth(req); if (!auth.ok) return sendJson(res, 401, { error: auth.error }); via = auth.via; }
@@ -2014,6 +2103,7 @@ async function handleApi(req, res, url) {
     if (!senderRef) return sendJson(res, 400, { error: "缺少 from / senderId（寄件人 agentId 或名称）" });
     if (!b.kind && !b.envelopeKind) b.kind = "notify";
     if (!b.text && !b.content && b.summary) b.text = b.summary;
+    if (Object.hasOwn(b,"relayRef")) return sendJson(res,400,{error:"中继投影须使用独立接口"});
     return postMessage(res, b, senderRef, p.startsWith("/api/a2a/") ? "a2a" : "ui", via);
   }
   if ((m = p.match(/^\/api\/(?:a2a\/)?envelopes\/([^/]+)$/)) && method === "GET") {
@@ -2038,7 +2128,7 @@ async function handleApi(req, res, url) {
     if (toRef === "sender") targets = [parent.senderId];
     else if (toRef === "recipient" || toRef == null) targets = (parent.to || []).length ? [...parent.to] : [parent.senderId];
     else if (toRef === "both") targets = parties;
-    else targets = (Array.isArray(toRef) ? toRef : [toRef]).map((x) => resolveAgent(x)?.id).filter(Boolean);
+    else targets = recipientIds(toRef);
     targets = [...new Set(targets)].filter((id) => id !== asker.id);
     if (!targets.length) return sendJson(res, 400, { error: "没有可追问的当事人（不能追问自己）" });
     const names = targets.map((id) => "@" + agentById(id).name).join(" ");
@@ -2092,11 +2182,28 @@ async function handleApi(req, res, url) {
   return sendJson(res, 404, { error: `接口不存在: ${method} ${p}` });
 }
 
+const readingGuard = ownerAccess(process.env.PEERNODE_LOCAL_DIALOGUE);
+const coordination = createCoordination({adapter:process.env.PEERNODE_LOCAL_DIALOGUE,readState:()=>state,guard:readingGuard});
+const serveDialogue = dialogueRoute(process.env.PEERNODE_LOCAL_DIALOGUE,readingGuard);
+const serveSources = personalSourcesRoute({ home: homedir(), checkA2AAuth });
+const servePaymentGo = paymentGoRoute(DATA_DIR, checkA2AAuth,
+  tasks => publishPaymentGo(inputDirectory(DATA_DIR, process.env.PEERNODE_PAYMENTGO_INPUT_DIR), tasks));
 const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, "http://" + (req.headers.host || "localhost")); }
   catch { res.writeHead(400); return res.end("Bad Request"); }
   try {
+    if (process.env.PEERNODE_LOCAL_DIALOGUE && privateHistoryPath(url.pathname,req.method)) {
+      if (!localHistoryReader(req)) {
+        res.writeHead(403, { "Cache-Control": "private, no-store", "Cross-Origin-Resource-Policy": "same-origin" });
+        return res.end();
+      }
+      res.setHeader("Cross-Origin-Resource-Policy","same-origin");
+    }
+    if (url.pathname === "/api/local-workspace") return await coordination(req, res);
+    if (url.pathname === "/api/local-dialogue") return await serveDialogue(req, res);
+    if (url.pathname === "/api/personal-sources") return await serveSources(req, res);
+    if (url.pathname.startsWith("/api/workspaces/paymentgo/")) return await servePaymentGo(req, res);
     if (ORDER_VIEW && (url.pathname === "/orders" || url.pathname === "/api/orders" || url.pathname.startsWith("/api/orders/"))) {
       return await serveOrders(req, res, url.pathname, ORDER_VIEW, isLoopback, checkA2AAuth);
     }

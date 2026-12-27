@@ -1,0 +1,158 @@
+body.paper-ui {height:100dvh;overflow:hidden}
+body.paper-ui .topbar{background:#fafaf9;min-height:62px;padding-inline:24px}
+.paper-ui .pn-brand{display:flex;align-items:center;gap:10px}
+.paper-ui .pn-brand b{font:700 23px Georgia,serif}
+.paper-ui .pn-brand span{font-size:13px;letter-spacing:0;color:#646763;padding-left:10px}
+.paper-ui .pn-pages{flex:1;justify-content:center}
+.paper-ui .pn-pages button{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.paper-ui #topbarRoom,.paper-ui .pn-panels,.paper-ui #rightPanel{display:none!important}
+body.paper-ui[data-page=stream]>.layout{display:flex;flex:1;min-height:0;position:relative;overflow:hidden}
+body.paper-ui .layout>.sidebar{display:none}
+body.paper-ui .layout.with-nodes>.sidebar{display:flex;position:absolute;inset:0 auto 0 0;width:min(355px,92vw);z-index:8;box-shadow:5px 4px 17px #3939341f;max-height:none}
+#netWrite{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;border-radius:7px;background:#373936;color:white;border:none;padding:10px 14px;font-size:13px;cursor:pointer}
+body.paper-ui #plazaFlow{height:100%;min-width:0;flex:1}
+#plazaFlow .net-pane .chat{min-height:0;flex:1;box-shadow:none;border:none;background:none;border-radius:0}
+#plazaFlow .net-pane .chat-stream{padding:0 0 10px;overflow-y:auto;min-height:0;display:flex;flex-direction:column}
+#plazaFlow .pn-entry.env{margin:0;padding:14px 18px 13px 32px;position:relative;flex:none}
+#plazaFlow .pn-entry:before{position:absolute;content:"";left:14px;top:19px;width:6px;height:6px;border-radius:50%;background:#575954}
+#plazaFlow .pn-entry:after{position:absolute;content:"";left:16px;top:31px;bottom:-7px;border-left:1px solid #d7d8d5}
+#plazaFlow .pn-entry header{font-size:11px;line-height:1.6}
+#plazaFlow .pn-entry .pn-party{font-size:13px;font-weight:600;color:#30332f;white-space:normal;overflow-wrap:anywhere;text-align:left}
+#plazaFlow .pn-parties{margin:7px 0 5px;gap:5px}
+#plazaFlow .pn-entry .pn-role{font-size:10px}
+#plazaFlow .pn-entry .pn-text{font-size:13px;line-height:1.65;max-height:40vh;overflow:auto}
+#plazaFlow .pn-entry footer{font-size:11px;margin-top:7px;gap:5px 9px}
+#plazaFlow .pn-entry .pn-read{color:#315648;font-weight:600}
+#plazaFlow .pn-entry .pn-read:disabled{color:#777}
+#plazaFlow #flowPair{max-width:min(275px,36vw)}
+#plazaFlow .peer-switch{display:flex;align-items:center;min-width:0;gap:4px}
+#plazaFlow .f-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+#plazaFlow #pnSource{max-width:142px;flex:none}
+#plazaFlow .net-settings>summary,#plazaFlow .net-trace>summary{padding:6px 17px;font-size:12px;cursor:pointer;color:#5c625e}
+.net-trace{border-top:1px solid #ddd}
+.net-trace .trace{max-height:25vh;overflow:auto}
+#plazaFlow .net-settings[open],#plazaFlow .net-trace[open]{max-height:30vh;overflow-y:auto}
+#plazaFlow .net-pane .composer{overflow:auto;max-height:45dvh;padding:8px 0;border:0;background:none}
+#plazaFlow .composer button,#plazaFlow .pn-filters button,#plazaFlow .chat-head button{padding:4px 7px;font-size:12px;border:1px solid #dededb;border-radius:5px}
+#plazaFlow :is(.composer button.active,.btn-send,.pn-filters button[aria-pressed=true],.chat-head button[aria-pressed=true]){background:#383b38;color:#fff}
+#plazaFlow .chat-head{flex-wrap:wrap;padding:0 12px;display:flex;gap:6px;align-items:center}
+#plazaFlow .chat-head h2{font-size:14px}
+#plazaFlow #routerBar{padding:6px 15px;background:none}
+#plazaFlow #pnToolbar,#plazaFlow #pnPair{padding:6px 13px}
+#plazaFlow .f-pane-tabs{gap:6px;min-height:48px;padding:0 12px}
+#plazaFlow .f-pane-tabs button{font-size:12px;white-space:nowrap}
+#plazaFlow .f-search{margin:10px 13px 4px}
+#plazaFlow .f-overview{padding:20px 22px 0;gap:10px}
+#plazaFlow .f-statistics{gap:clamp(12px,1.7vw,32px)}
+#plazaFlow .f-statistics b{font-size:clamp(16px,1.55vw,26px)}
+#plazaFlow .pn-earlier{font-size:12px;padding:12px}
+#plazaFlow .f-footer{min-height:35px}
+#plazaFlow .net-settings .pn-metric{font-size:11px}
+#plazaFlow .f-stage:after{pointer-events:none}
+#plazaFlow .f-stage{grid-template-rows:auto minmax(0,1fr) auto auto}
+@media(max-width:1150px){.paper-ui .pn-brand span,.paper-ui .pn-pages svg{display:none}.paper-ui .topbar{gap:10px}.paper-ui .pn-pages{gap:11px}}
+@media(max-width:780px){
+  body.paper-ui .topbar{min-height:48px;padding-inline:9px;gap:8px}
+  .paper-ui .pn-brand b,.paper-ui .conn,.paper-ui .pn-more{display:none}
+  #netWrite{font-size:12px;gap:4px;padding:8px 9px}
+  #plazaFlow .f-overview{padding:9px 10px 0;gap:6px}
+  #plazaFlow .f-work{grid-template-rows:minmax(0,1.25fr) minmax(230px,1fr)}
+  #plazaFlow .f-legend{overflow:auto}
+  #plazaFlow .net-pane.writing{grid-row:1/-1;grid-column:1;z-index:6}
+  #plazaFlow .f-pane-tabs{min-height:36px}
+  #plazaFlow .f-pane-tabs button{font-size:11px}
+  #plazaFlow .f-search{margin:5px 10px 1px;min-height:30px}
+  #plazaFlow .f-search input{height:27px}
+  #plazaFlow .net-settings>summary,#plazaFlow .net-trace>summary,#plazaFlow .f-caption{padding:3px 12px}
+  #plazaFlow .f-footer{min-height:27px}
+  #plazaFlow #flowPair{max-width:100%}
+}
+@media(max-width:580px){.paper-ui .pn-pages{justify-content:start;overflow-x:auto;scrollbar-width:none}.paper-ui .pn-pages button{flex:none}.paper-ui .topbar-actions{margin-left:0}}
+
+#plazaFlow #flowNotice:has(#pnOwnerEntry){width:min(345px,82%);line-height:1.55;padding:17px 20px}
+#plazaFlow #pnOwnerEntry{font-size:15px;color:#343936}
+#plazaFlow #pnOwnerRetry{color:#fff;background:#37443e;border-radius:6px;font-size:13px;padding:8px 14px}
+#plazaFlow #pnOwnerRetry:focus-visible{outline:3px solid #63a598;outline-offset:3px}
+@media(max-width:580px){#plazaFlow #flowNotice:has(#pnOwnerEntry){gap:5px;top:52%;padding:12px 14px;width:78%}}
+
+/* Keep the human and private letter visible alongside the paper timeline. */
+#pnWrite {flex:none;padding:9px 14px 10px;background:#fbfbf8;border-top:1px solid var(--pn-line)}
+#pnWrite .pn-address-line,#pnRecipient,#pnWrite .pn-letter,#pnWrite .pn-sender,#pnCardTarget {
+  display:flex;align-items:center;gap:7px;min-width:0
+}
+#pnCardTarget {flex-wrap:wrap;gap:14px}
+#pnWrite .pn-sender {max-width:46%;gap:3px;color:#67574d}
+#pnWrite .pn-sender select {
+  min-width:0;border:0;border-radius:3px;padding:5px 0;font-family:inherit;line-height:1.4;
+  font-size:13px;font-weight:600;background:transparent;color:inherit;text-overflow:ellipsis
+}
+#pnWrite .pn-direction {color:#888983}
+#plazaFlow #pnWrite:has(#pnPrivate[hidden]) :is(.pn-direction,#pnBotPicker,#pnMe),
+#pnWrite:has(#pnBotPicker[hidden]) .pn-direction {display:none}
+#plazaFlow #pnWrite :is(#pnBotPicker,#pnMe,#pnWriteMode,#pnRemoveBot,#pnCollapse){
+  font-size:12px;white-space:nowrap;padding:5px 1px;line-height:1.6;border-radius:3px
+}
+#plazaFlow #pnWrite #pnBotPicker {
+  display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left;
+  color:#315648;font-size:13px;font-weight:600;background:none;border:0
+}
+#plazaFlow #pnWrite #pnMe{color:#315648;font-weight:600}
+#plazaFlow #pnWrite #pnWriteMode {color:#5c625e;margin-left:auto}
+#plazaFlow #pnWrite :is(#pnBotPicker,#pnWriteMode,#pnMe,#pnRemoveBot,#pnCollapse):hover {text-decoration:underline}
+#plazaFlow #pnWrite #pnCollapse {display:none}
+#plazaFlow .net-pane.writing #pnWrite #pnCollapse {display:inline-flex}
+#pnRecipient {margin:0 0 5px;color:var(--pn-muted);justify-content:space-between}
+#pnRecipient code {font:11px/1.35 var(--pn-mono);word-break:break-all;user-select:all}
+#pnWrite .pn-letter {
+  margin-top:4px;align-items:flex-end;background:#fff;padding:5px;gap:4px;border:1px solid #c9cbc5;
+  border-radius:8px
+}
+#pnWrite .pn-letter:focus-within {border-color:#535e55;box-shadow:0 0 0 2px #52555315}
+#plazaFlow #pnWrite #composerInput {
+  background:none;border:0;box-shadow:none;min-width:0;outline:none;font:inherit;font-size:14px;
+  height:44px;padding:3px 5px;line-height:20px;color:var(--pn-ink)
+}
+#plazaFlow .writing #pnWrite #composerInput {height:clamp(70px,10dvh,122px)}
+#plazaFlow #pnWrite #btnSend {
+  flex:none;min-height:35px;background:#383b38;color:#fff;border-radius:6px;padding:0 12px;
+  font-size:13px;font-weight:550
+}
+#plazaFlow #pnWrite #btnSend:enabled:hover {background:#214e3c}
+#plazaFlow #pnWrite #btnSend:focus-visible {outline:2px solid #315648;outline-offset:2px}
+#pnDelivery {margin-top:6px;font-size:12px;line-height:1.5;color:#5c625e;overflow-wrap:anywhere}
+#plazaFlow #pnWriteSelected {
+  margin:2px 13px 5px;padding:6px 10px;color:#315648;background:#ecf1ec;border-radius:5px;
+  font-size:13px;font-weight:600;overflow-wrap:anywhere;max-width:calc(100% - 26px)
+}
+#pnWrite .composer :is(.vis-select,.kind-select) {flex-wrap:wrap}
+#pnWrite .composer .btn-send {white-space:nowrap}
+@media(max-width:780px){
+  #plazaFlow:not(.f-wide) .f-work {grid-template-rows:minmax(0,1fr) minmax(min(335px,55dvh),1.1fr)}
+  #plazaFlow .f-work:has(.net-pane.writing) {grid-template-rows:minmax(0,1fr);overflow:hidden}
+  #plazaFlow .f-work:has(.net-pane.writing) .f-stage {display:none}
+  #plazaFlow .net-pane.writing {grid-row:1;grid-column:1}
+  #pnWrite {padding:4px 10px max(5px,env(safe-area-inset-bottom))}
+  #pnWrite .pn-address-line {gap:5px}
+  #plazaFlow #pnWrite #composerInput {height:36px;font-size:16px;padding:7px 4px}
+  #plazaFlow .net-pane.writing #composerInput {padding-block:3px}
+  #pnDelivery {font-size:11px;margin-top:3px}
+  #pnWrite .pn-sender {max-width:42%}
+  #pnWrite .pn-letter {padding:3px;margin-top:1px}
+  #plazaFlow #pnWrite #btnSend {min-height:36px}
+}
+@media(max-width:390px){
+  #pnWrite .pn-sender svg,#netWrite svg {display:none}
+  #pnWrite .pn-sender {max-width:37%}
+  #pnWrite .pn-address-line {gap:4px}
+}
+@media(max-height:640px){
+  #plazaFlow .net-pane.writing :is(.f-pane-tabs,.f-search,#flowSelection,.net-trace,#flowFooter,.f-caption) {display:none}
+  #plazaFlow .net-pane.writing #pnWrite {max-height:100%;overflow-y:auto}
+  #plazaFlow .net-pane:not(.writing) :is(.f-footer,.f-caption) {display:none}
+}
+
+/* Direct DM from the topology graph */
+#plazaFlow #pnGraphDM{margin:2px 13px 5px;padding:6px 10px;color:#fff;background:#315648;border:0;border-radius:5px;font-size:13px;font-weight:600;cursor:pointer;max-width:calc(100% - 26px);overflow-wrap:anywhere}
+#plazaFlow #pnGraphDM:disabled{background:#e6e3dc;color:#6b6f6b;cursor:not-allowed}
+#plazaFlow #pnGraphDMNote{margin:0 13px 6px;font-size:12px;color:#6b6f6b}
+#pnWrite.pn-dm-highlight{outline:2px solid #c8742b;outline-offset:2px;border-radius:6px;transition:outline-color .3s}

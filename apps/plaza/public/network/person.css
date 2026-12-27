@@ -1,0 +1,27 @@
+#pnPerson[hidden],#pnDeviceSheet [hidden],#pnDeviceSheet:not([open]){display:none!important}
+#pnDeviceSheet{box-sizing:border-box;margin:auto;position:fixed;inset:0;width:min(452px,94vw);max-height:90dvh;overflow:auto;padding:26px;border:1px solid #b7c1ba;border-radius:14px;background:#fcfcf9;color:#243b33;box-shadow:0 16px 54px #14251f26;font:15px/1.65 system-ui,"PingFang SC",sans-serif}
+#pnDeviceSheet::backdrop{background:#13271f52}
+#pnDeviceSheet header,#pnDeviceSheet .pn-devices>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#pnDeviceSheet h2{font:600 25px/1.6 "Songti SC",serif;margin:0}
+#pnDeviceSheet small{display:block;font:500 12px/1.6 system-ui;color:#5c7067;letter-spacing:.04em}
+#pnDeviceSheet button,#pnDeviceSheet input{font:inherit;color:inherit;background:#fff;padding:7px 13px;border-radius:7px;border:1px solid #bdcbc4;cursor:pointer}
+#pnDeviceSheet header button{border:0;font-size:26px;background:transparent;line-height:1.25}
+#pnDeviceSheet button:hover{background:#e5f1e9}
+#pnDeviceSheet label{display:block;margin:15px 0 6px;font-weight:600}
+#pnDeviceSheet input{margin-top:5px;display:block;box-sizing:border-box;width:100%;min-height:44px;cursor:text;font-weight:400}
+#pnDeviceSheet button[type=submit]{width:100%;background:#185c4c;color:white;margin-top:14px;padding:10px}
+#pnDeviceSheet p,#pnDeviceSheet .pn-principal{font-size:14px;color:#4f625a;margin:12px 0;overflow-wrap:anywhere}
+#pnDeviceSheet .pn-principal{border-bottom:1px solid #d7dfd9;padding-bottom:14px}
+#pnDeviceSheet .pn-devices>div{border-bottom:1px solid #d7dfd9;padding:13px 0}
+#pnDeviceSheet .pn-devices strong{flex:1}
+#pnDeviceSheet .pn-pin{font-size:13px;background:#e8f1e9;padding:14px;border-radius:10px;margin:14px 0}
+#pnDeviceSheet .pn-pin strong{display:block;letter-spacing:.15em;font:600 30px/1.65 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+#pnDeviceSheet .pn-pin button{margin-left:8px;padding:4px 8px}
+#pnDeviceSheet output{font-size:14px;display:block;padding-top:10px;color:#755221}
+#pnDeviceSheet output:empty{display:none}
+
+#pnDeviceSheet .pn-devices>div>div{display:flex;gap:7px;flex-wrap:wrap}
+#pnDeviceSheet .pn-devices>div>div button:first-child{background:#175c4b;color:white;border-color:#175c4b}
+#pnDeviceSheet .pn-devices>div>div button:first-child:hover{background:#0e4d3e}
+#pnDeviceSheet .pn-devices button{font-size:14px;padding:8px 12px}
+@media(max-width:390px){#pnDeviceSheet{padding:16px}#pnDeviceSheet .pn-devices>div{flex-wrap:wrap}#pnDeviceSheet .pn-devices button{padding:8px 9px}}

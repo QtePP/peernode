@@ -1,0 +1,21 @@
+#pnSessions { margin:5px 0 10px; padding:7px 0; border-bottom:1px solid var(--line); font-size:13px; overflow-wrap:anywhere }
+#pnSessions summary { cursor:pointer }
+#pnSessions > summary { padding:3px 5px 7px; font-weight:600 }
+#pnSessions > summary span { float:right; color:var(--muted); font:12px var(--pn-mono) }
+#pnSessions details { margin-left:5px; padding:6px 5px 7px 14px; border-left:1px solid #d8dcd6 }
+#pnSessions details summary { list-style:none }
+#pnSessions details summary:hover { color:#315d4e }
+#pnSessions details :is(span,div,code) { display:block; margin-top:4px; color:var(--muted); font-size:12px; line-height:1.5 }
+#pnSessions details code { font:11px/1.5 var(--pn-mono); user-select:all }
+.pn-contacts-pages { display:flex; align-items:center; justify-content:space-between; gap:4px; margin:5px 0 9px; font-size:12px; color:#55645a }
+.pn-contacts-pages button { border:1px solid #d8dcd6; background:#fafbf8; border-radius:5px; padding:4px 7px; color:#315d4e; cursor:pointer; font-size:12px }
+.pn-contacts-pages button:disabled { color:#888f89; cursor:default }
+.pn-contacts-pages output { font:11px var(--pn-mono) }
+#pnBotPages:not([hidden]) { display:flex; align-items:center; gap:8px }
+.pn-contacts-pages[hidden],#pnBotPages[hidden] { display:none!important }
+#pnBotMatches { padding:0 }
+#pnBotDialog .pn-contacts-pages { margin-block:12px }
+@media(max-width:420px) {
+  #pnBotDialog .pn-contacts-pages { flex-wrap:wrap; gap:6px }
+  #pnBotPages:not([hidden]) { gap:4px }
+}

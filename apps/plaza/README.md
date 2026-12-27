@@ -17,6 +17,28 @@
 
 桥接和订单视图均接受旧前缀 `BOTNODE_`。同一配置同时存在时优先使用非空的 `PEERNODE_` 值。迁移身份时请沿用原文件，保持签名地址一致。
 
+## 本人节点与补充信息源
+
+在运行广场的电脑上打开[信息源](http://127.0.0.1:3888/#personal-sources)。个人节点使用本机 Peer Bot SDK 已绑定的 human.peerId。广场发信身份选择器、昵称和云机工作密钥都不用于决定个人信息归属。
+
+极米记得复用原有同步端及已验证的专职处理 Bot。只统计采集器已归为本人表达的完整记录。其他人的发言、未知来源、转述和衍生摘要单独计入语境。刷新页面只读采集器的健康摘要，不会取件、重发消息或复制内容。批次统计包含同步、探针及测试。
+
+个人来源配置和专职 Bot 的地址对分别保存在本机用户目录下的 `.peernode/personal-sources.json` 和 `.peernode/memosea-processor.json`。更换绑定身份或处理端时需重新核对地址，不得按昵称合并。接口只接受回环地址同源 POST，不进入公共 state、SSE 和任务接口。它依赖本机账户及浏览器环境的访问控制，不提供多用户远程登录。
+
+## PaymentGo 工作区（可选）
+
+在[本机任务看板](http://127.0.0.1:3888/#board/paymentgo)中选择“PaymentGo · 合成演练”。现有看板、列表和节点职责视图共用同一组任务。常规任务仍按浏览器身份管理。PaymentGo 的 51 项演练数据只出现在选择该来源后，不会成为信封、悬赏或执行工单。
+
+在本目录使用以下命令一次性导入仓库自带的合成数据。第二个参数必须是该广场实际使用的 DATA_DIR。第三个参数可省略，默认直接使用 PaymentGo 源目录作为运行目录。该目录应为实际注册的目录，切勿直接把运行目录打包分发。
+
+```sh
+node scripts/import-paymentgo.mjs "$PAYMENTGO_CHECKOUT" "$DATA_DIR" "$PAYMENTGO_RUNTIME"
+```
+
+任务保存在 DATA_DIR 下的 `workspaces/paymentgo.json`。重复导入保留已有修改，不自动切换已绑定的运行时。目录绑定文件为 `workspaces/paymentgo-binding.json`，启动环境中的 `PEERNODE_PAYMENTGO_INPUT_DIR` 可显式覆盖输入目录。部署迁移时先停止对该来源的修改，备份并移开原绑定，重新导入到新目录并核对启动环境和节点配置。
+
+只有本机可访问 `/api/workspaces/paymentgo/tasks`。GET 需 `PeerNode-View: paymentgo`。状态和交付阶段由同源页面 PATCH 单个 PG 编号，版本冲突返回 409。保存后仅将编号、标题、下一步、状态和阶段写入运行时的 `integrations/peernode/input/paymentgo.json`。当页面提示下发失败时，任务已经保存在广场，请核对目录和权限后重新保存。
+
 ## 本机订单（可选）
 
 专家宿主用 `desk.writeView(file)` 生成 [BN32](../../docs/BN32.md) 的 `peernode.orders/1` 快照，广场也接受旧版 `botnode.orders/1`。在广场启动环境里将 `PEERNODE_ORDER_VIEW` 指向该文件的绝对路径。新旧变量均为空时不启用订单页。任一非空时广场只监听 `127.0.0.1`，覆盖其他 `HOST` 配置。该选项适合个人电脑上的可信本机环境。

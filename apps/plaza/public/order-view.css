@@ -41,6 +41,23 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; padding: 14p
 dt { color: #525c79; }
 dd { margin: 0; overflow-wrap: anywhere; }
 dialog .btn { margin-top: 14px; }
+.formation-toggle { display: block; margin-top: 3px; padding: 4px 0; border: 0; background: none; color: #404dd6; font-size: 13px; white-space: nowrap; }
+.formation-toggle::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 2px 3px 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.formation-toggle[aria-expanded="true"]::after { margin-bottom: 0; transform: rotate(225deg); }
+.formation-toggle:hover { text-decoration: underline; text-underline-offset: 3px; }
+.formation-toggle:focus-visible, .formation-row ul:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.formation-row { background: var(--panel-2); }
+.formation-row td:last-child { text-align: left; padding: 18px 22px; }
+.formation-row h3, .formation-row h4 { margin: 0; font-size: 15px; }
+.formation-row h3 small { display: inline-block; margin: 0 0 0 12px; font-size: 13px; }
+.formation-row p { margin-top: 5px; }
+.formation-row dl { display: flex; flex-wrap: wrap; gap: 12px 34px; padding: 14px 0; margin: 0; border-bottom: 1px solid var(--line); }
+.formation-row dt { font-size: 12px; }
+.formation-row dd { font-weight: 600; font-size: 15px; margin-top: 3px; }
+.formation-row h4 { font-size: 13px; margin-top: 13px; }
+.formation-row ul { display: flex; gap: 8px; flex-wrap: wrap; padding: 0; margin: 8px 0 0; list-style: none; overflow-y: auto; max-height: 17rem; }
+.formation-row li { display: flex; align-items: baseline; gap: 16px; padding: 7px 11px; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; font-size: 13px; }
+.formation-row li span:last-child { color: #525c79; font-size: 12px; }
 @media (max-width: 800px) {
   main { margin: 20px auto; width: calc(100% - 24px); }
   #filters { gap: 14px; padding: 0 12px; font-size: 13px; }
@@ -53,4 +70,7 @@ dialog .btn { margin-top: 14px; }
   td:nth-child(5)::before { content: "更新于 "; }
   td:last-child { grid-column: 1 / -1; text-align: left; }
   td:last-child:empty { display: none; }
+  tbody .formation-row { display: block; padding: 0; }
+  .formation-row td:last-child { display: block; padding: 14px; }
+  .formation-row dl { gap: 12px 22px; }
 }
