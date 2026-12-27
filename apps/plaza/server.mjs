@@ -1,49 +1,19 @@
 #!/usr/bin/env node
 // PeerNode 通信广场 (Agent Plaza) — zero-dependency local HTTP + SSE server. Node.js 18+.
-import { execFileSync } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { homedir } from "node:os";
+import { personalSourcesRoute } from "./personal-sources.mjs";
 import { fileURLToPath } from "node:url";
+import { dialogueRoute, privateHistoryPath, localHistoryReader } from "./local-dialogue.mjs";
+import { paymentGoRoute } from "./paymentgo-tasks.mjs";
+import { inputDirectory, publishPaymentGo } from "./paymentgo-input.mjs";
+import { ownerAccess } from "./console-policy.mjs";
+import { createCoordination, canMirror } from "./coordination.mjs";
 import { plazaConfig } from "./config.mjs";
-import { getWindowsUserSidSync, verifyWindowsAclSync, localOrderRequest, serveOrders } from "./order-view.mjs";
-
-const isWindows = process.platform === "win32";
-const SYSTEM32 = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
-const ICACLS_EXE = path.join(SYSTEM32, "icacls.exe");
-const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
-function readSecretFileSync(filePath) {
-  let lst;
-  try { lst = fs.lstatSync(filePath); }
-  catch (err) { if (err.code === "ENOENT") return null; throw err; }
-  if (!lst.isFile()) throw new Error("expected a regular secret file");
-  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
-  const fd = fs.openSync(filePath, O_RDONLY | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0));
-  try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.dev !== lst.dev || st.ino !== lst.ino) throw new Error("secret file changed");
-    if (isWindows) verifyWindowsAclSync(filePath);
-    else if (st.uid !== process.geteuid() || (st.mode & 0o077)) throw new Error("unsafe secret file permissions");
-    return fs.readFileSync(fd, "utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function hardenSecretFileSync(filePath) {
-  const sid = getWindowsUserSidSync();
-  const resolved = path.resolve(filePath);
-  execFileSync(ICACLS_EXE, [resolved, "/inheritance:r", "/grant:r", `*${sid}:F`], {
-    encoding: "utf8",
-    shell: false,
-    windowsHide: true,
-  });
-}
-
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
+import { localOrderRequest, serveOrders } from "./order-view.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -52,6 +22,9 @@ const STATE_FILE = path.join(DATA_DIR, "state.json");
 const EVENTS_FILE = path.join(DATA_DIR, "events.jsonl");
 const TOKEN_FILE = path.join(DATA_DIR, ".a2a_token");
 const { orderView: ORDER_VIEW, host: HOST, bridge: BRIDGE } = plazaConfig();
+// An explicitly configured standalone, single-peer bridge remains independent.
+// In the session-aware Plaza, a runtime name is never a mailbox.
+const SESSION_RECIPIENTS = !!process.env.PEERNODE_LOCAL_DIALOGUE || !/^n_[\w-]{43}$/.test(BRIDGE.codexId);
 const PORT = Number(process.env.PORT || 3888);
 const ALLOW_LOCAL_NO_AUTH = process.env.ALLOW_LOCAL_NO_AUTH !== "0";
 const WEBHOOK_TIMEOUT_MS = 5000;
@@ -123,14 +96,10 @@ let DATA_KEY = null;
 const KEY_FILE = path.join(DATA_DIR, ".plaza_key");
 function loadDataKey() {
   ensureDataDir();
-  const existing = readSecretFileSync(KEY_FILE);
-  if (existing !== null) {
-    if (!/^[0-9a-f]{64}$/i.test(existing.trim())) throw new Error("invalid existing Plaza data key");
-    DATA_KEY = Buffer.from(existing.trim(), "hex");
-    return;
-  }
+  if (fs.existsSync(KEY_FILE)) { DATA_KEY = Buffer.from(fs.readFileSync(KEY_FILE, "utf8").trim(), "hex"); if (DATA_KEY.length === 32) return; }
   DATA_KEY = crypto.randomBytes(32);
-  atomicWrite(KEY_FILE, DATA_KEY.toString("hex") + "\n", { secret: true });
+  atomicWrite(KEY_FILE, DATA_KEY.toString("hex") + "\n");
+  try { fs.chmodSync(KEY_FILE, 0o600); } catch {}
 }
 function encryptText(plain) {
   const iv = crypto.randomBytes(12);
@@ -315,34 +284,10 @@ function seedEnvelopes(st, t) {
 let state;
 let saveTimer = null;
 function ensureDataDir() { fs.mkdirSync(DATA_DIR, { recursive: true }); }
-function atomicWrite(file, content, { secret = false } = {}) {
-  const tmp = `${file}.tmp-${crypto.randomUUID()}`;
-  const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = fs.constants;
-  const fd = fs.openSync(tmp, O_WRONLY | O_CREAT | O_EXCL | (O_NOFOLLOW ?? 0), secret ? 0o600 : 0o666);
-  try {
-    try {
-      if (secret && isWindows) hardenSecretFileSync(tmp);
-      fs.writeFileSync(fd, content);
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (!isWindows) {
-      fs.renameSync(tmp, file);
-      return;
-    }
-    for (let attempt = 0; ; attempt++) {
-      try {
-        fs.renameSync(tmp, file);
-        return;
-      } catch (err) {
-        if (!RETRYABLE_RENAME_CODES.has(err?.code) || attempt >= 5) throw err;
-        sleepSync(25 * (attempt + 1));
-      }
-    }
-  } catch (err) {
-    try { fs.unlinkSync(tmp); } catch {}
-    throw err;
-  }
+function atomicWrite(file, content) {
+  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(3).toString("hex")}`;
+  fs.writeFileSync(tmp, content);
+  fs.renameSync(tmp, file);
 }
 function saveNow() {
   ensureDataDir();
@@ -351,6 +296,7 @@ function saveNow() {
     const removed = new Set(state.messages.slice(0, drop).map((m) => m.id));
     state.messages = state.messages.slice(drop);
     state.hops = state.hops.filter((h) => !removed.has(h.messageId));
+    if (state.relayObservations) for (const id of removed) delete state.relayObservations[id];
   }
   atomicWrite(STATE_FILE, JSON.stringify(state, null, 2));
 }
@@ -364,39 +310,32 @@ function logEvent(type, payload) {
 let TOKEN = "";
 function loadToken() {
   ensureDataDir();
-  const existing = readSecretFileSync(TOKEN_FILE);
-  if (existing !== null) {
-    if (!existing.trim()) throw new Error("empty existing Plaza token");
-    TOKEN = existing.trim();
-    return;
+  if (fs.existsSync(TOKEN_FILE)) {
+    TOKEN = fs.readFileSync(TOKEN_FILE, "utf8").trim();
+    if (TOKEN) return;
   }
   TOKEN = "plaza_" + crypto.randomBytes(18).toString("hex");
-  atomicWrite(TOKEN_FILE, TOKEN + "\n", { secret: true });
-}
-function readSavedState() {
-  let raw;
-  try { raw = fs.readFileSync(STATE_FILE, "utf8"); }
-  catch (e) { if (e.code === "ENOENT") return; throw e; }
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-  } catch {}
-  const backup = `${STATE_FILE}.corrupt-${Date.now()}`;
-  fs.copyFileSync(STATE_FILE, backup);
-  console.error(`state.json 解析失败，已备份到 ${backup}，将重新初始化。`);
+  atomicWrite(TOKEN_FILE, TOKEN + "\n");
+  try { fs.chmodSync(TOKEN_FILE, 0o600); } catch {}
 }
 function loadState() {
   ensureDataDir();
-  state = readSavedState();
-  if (state !== undefined) {
-    state.hops ||= [];
-    state.messages ||= [];
-    state.rooms ||= [];
-    state.agents ||= [];
-    if (typeof state.routingEnabled !== "boolean") state.routingEnabled = true;
-    for (const h of state.hops) if (h.status === "pending") h.status = "queued_for_poll";
-    if (migrateState()) { saveNow(); logEvent("migrate", { version: state.version }); }
-    return false;
+  if (fs.existsSync(STATE_FILE)) {
+    try {
+      state = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+      state.hops ||= [];
+      state.messages ||= [];
+      state.rooms ||= [];
+      state.agents ||= [];
+      if (typeof state.routingEnabled !== "boolean") state.routingEnabled = true;
+      for (const h of state.hops) if (h.status === "pending") h.status = "queued_for_poll";
+      if (migrateState()) { saveNow(); logEvent("migrate", { version: state.version }); }
+      return false;
+    } catch (e) {
+      const backup = `${STATE_FILE}.corrupt-${Date.now()}`;
+      fs.copyFileSync(STATE_FILE, backup);
+      console.error(`state.json 解析失败，已备份到 ${backup}，将重新初始化。`);
+    }
   }
   state = seedState();
   saveNow();
@@ -503,6 +442,41 @@ function resolveAgent(ref) {
     || null;
 }
 
+function reservedRecipient(id) {
+  return SESSION_RECIPIENTS && (id === "local-codex" || id === "local-dsh" ||
+    /^n_[\w-]{43}$|^archive-[a-f0-9]{24}$/.test(id));
+}
+function historySource(id) {
+  if (!reservedRecipient(id)) return {};
+  const runtime = id === "local-codex" ? "Codex" : id === "local-dsh" ? "DSH" : "未归属";
+  return { name: runtime + " 历史来源", role: "原会话未核实，保留旧往来", historyOnly: true, canReceive: false, status: "historical", live: null };
+}
+function rejectRecipient() {
+  throw Object.assign(new Error("请选择具体会话。请在本人视图核对签名地址后打开对应名片。"), { status: 409 });
+}
+function recipientIds(value) {
+  const list = value == null ? [] : Array.isArray(value) ? value : [value];
+  return list.map(ref => {
+    const key = typeof ref === "string" ? ref.trim().replace(/^[@＠]/, "") : "";
+    const target = key && resolveAgent(ref);
+    if (SESSION_RECIPIENTS && (!target || reservedRecipient(key) || reservedRecipient(target.id) ||
+        /^(?:codex|dsh|大肥鱼|local-codex|local-dsh)$/i.test(key))) rejectRecipient();
+    return target?.id;
+  }).filter(Boolean);
+}
+function checkDelivery(st, input, mentions) {
+  if (!SESSION_RECIPIENTS) return;
+  const explicit = recipientIds(input.to);
+  const publicly = String(input.visibility || "").toLowerCase() === "public";
+  const targets = [...(publicly ? [] : explicit), ...mentions].filter(id => id !== input.senderId);
+  if (!targets.length && input.replyTo) {
+    const parent = st.messages.find(item => item.id === input.replyTo);
+    if (parent && parent.senderId !== input.senderId) targets.push(parent.senderId);
+  }
+  if (targets.some(reservedRecipient) ||
+      (input.source !== "bridge3889" && /[@＠](?:n_[\w-]{43}|archive-[a-f0-9]{24})(?![\w-])/.test(input.text))) rejectRecipient();
+}
+
 function mentionCandidates() {
   const list = [];
   for (const a of state.agents) {
@@ -525,7 +499,25 @@ function mentionCandidates() {
 }
 
 function parseMentions(text) {
-  return [...new Set(mentionSpans(text).map(span => span.id))];
+  const found = [];
+  if (!text) return found;
+  const cands = mentionCandidates();
+  const re = /[@＠]/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const start = m.index + m[0].length;
+    const rest = text.slice(start);
+    for (const c of cands) {
+      if (rest.length < c.key.length) continue;
+      if (rest.slice(0, c.key.length).toLowerCase() !== c.key.toLowerCase()) continue;
+      const next = rest[c.key.length] || "";
+      if (/[A-Za-z0-9_\-]/.test(c.key.slice(-1)) && /[A-Za-z0-9_\-]/.test(next)) continue;
+      if (!found.includes(c.agent.id)) found.push(c.agent.id);
+      re.lastIndex = start + c.key.length;
+      break;
+    }
+  }
+  return found;
 }
 
 function mentionSpans(text) {
@@ -542,7 +534,7 @@ function mentionSpans(text) {
       if (rest.slice(0, c.key.length).toLowerCase() !== c.key.toLowerCase()) continue;
       const next = rest[c.key.length] || "";
       if (/[A-Za-z0-9_\-]/.test(c.key.slice(-1)) && /[A-Za-z0-9_\-]/.test(next)) continue;
-      spans.push({ id: c.agent.id, start: m.index, end: start + c.key.length });
+      spans.push({ start: m.index, end: start + c.key.length });
       re.lastIndex = start + c.key.length;
       break;
     }
@@ -559,23 +551,20 @@ function normalizeKind(k) {
 
 // ---------------------------------------------------------------- SSE
 const sseClients = new Set();
-function sendSseChunk(chunk) {
-  for (const res of sseClients) {
-    try { res.write(chunk); } catch (e) { sseClients.delete(res); res.destroy(); console.error("SSE 写入失败", e); }
-  }
-}
 function broadcast(event, data) {
-  sendSseChunk(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of sseClients) { try { res.write(chunk); } catch {} }
 }
-setInterval(() => sendSseChunk(": ping\n\n"), 20000).unref();
+setInterval(() => { for (const res of sseClients) { try { res.write(": ping\n\n"); } catch {} } }, 20000).unref();
 
 // ---------------------------------------------------------------- core logic
 function publicAgent(a) {
   const pending = state.hops.filter((h) => h.to === a.id && !h.acked && (h.status === "queued_for_poll" || h.status === "paused" || h.status === "failed")).length;
   const started = a.startedAt || a.createdAt;
-  return { ...a, origin: a.desk?.origin || null, pendingInbox: pending, uptimeMs: Date.now() - started, uptime: fmtUptime(Date.now() - started), economy: econView(a) };
+  return { ...a, origin: a.desk?.origin || null, pendingInbox: pending, uptimeMs: Date.now() - started, uptime: fmtUptime(Date.now() - started), economy: econView(a),
+    ...historySource(a.id) };
 }
-function publicLite(a) { return a ? { id: a.id, name: a.name, type: a.type } : null; }
+function publicLite(a) { return a ? { id: a.id, name: a.name, type: a.type, ...historySource(a.id) } : null; }
 
 const originOf = (st, id) => st.agents.find((a) => a.id === id)?.desk?.origin || null;
 
@@ -612,7 +601,7 @@ function decorateEnvelope(st, msg, input = {}) {
   msg.crossedTo = to.filter((id) => { const o = originOf(st, id); return o && msg.fromOrigin && o !== msg.fromOrigin; });
   msg.originCrossed = msg.crossedTo.length > 0;
   // expand explored tags when crossing origins (边界可以拓展)
-  if (sender?.desk && msg.originCrossed) {
+  if (sender?.desk && msg.originCrossed && input.source !== "relay-observation") {
     for (const id of msg.crossedTo) {
       const t = st.agents.find((a) => a.id === id);
       const label = st.rooms.find((r) => r.id === t?.desk?.origin)?.name;
@@ -625,7 +614,8 @@ function decorateEnvelope(st, msg, input = {}) {
 function createMessage(st, input, ts = Date.now(), deliver = true) {
   const room_ = st.rooms.find((r) => r.id === input.roomId) || st.rooms.find((r) => r.id === "all") || st.rooms[0];
   const sender = st.agents.find((a) => a.id === input.senderId);
-  const mentions = parseMentions(input.text);
+  const mentions = input.source === "bridge3889" || input.source === "relay-observation" ? [] : parseMentions(input.text);
+  if (deliver) checkDelivery(st, input, mentions);
   const room = room_;
   const msg = {
     id: uid("msg"),
@@ -653,7 +643,7 @@ function createMessage(st, input, ts = Date.now(), deliver = true) {
     msg.subject = input.subject ? String(input.subject).slice(0, 200) : "🔒 加密私信";
     msg.summary = "🔒 加密私信";
   }
-  sender.lastSeen = ts;
+  if (input.source !== "relay-observation") sender.lastSeen = ts;
   if (deliver) sender.status = "online";
 
   let targets = [...new Set([...msg.to, ...msg.mentions])];
@@ -662,7 +652,7 @@ function createMessage(st, input, ts = Date.now(), deliver = true) {
     if (parent && parent.senderId !== sender.id) targets = [parent.senderId];
   }
   const hops = [];
-  for (const to of targets) {
+  for (const to of (input.source === "relay-observation" ? [] : targets)) {
     const target = st.agents.find((a) => a.id === to);
     if (!target) continue;
     const fo = originOf(st, sender.id), tor = originOf(st, to);
@@ -716,6 +706,7 @@ function setHop(hop, patch) {
 }
 
 async function deliverHop(hop, { force = false } = {}) {
+  if (reservedRecipient(hop.to)) return;
   const target = agentById(hop.to);
   const msg = state.messages.find((m) => m.id === hop.messageId);
   if (!target || !msg) return;
@@ -787,9 +778,10 @@ function runDemo() {
     try {
       for (let i = 0; i < DEMO_SCRIPT.length; i++) {
         const s = DEMO_SCRIPT[i];
+        if (reservedRecipient(s.sender) || s.to.some(reservedRecipient)) continue;
         const roomId = roomById(s.topic) ? s.topic : "all";
         const sender = agentById(s.sender);
-        if (!sender) continue;
+        if (!sender || !roomId) continue;
         const parentEnvelopeId = s.parent != null ? ids[s.parent] || null : null;
         const { message } = createMessage(state, { roomId, senderId: sender.id, text: s.text, kind: s.kind, to: s.to, subject: s.subject, reason: s.reason, summary: s.summary, parentEnvelopeId, source: "demo" });
         ids[i] = message.id;
@@ -804,7 +796,7 @@ function runDemo() {
 // ---------------------------------------------------------------- HTTP utils
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...(res.hasHeader("Cross-Origin-Resource-Policy") ? {} : { "Access-Control-Allow-Origin": "*" }) });
   res.end(body);
 }
 function readBody(req, limit = 1024 * 1024) {
@@ -842,7 +834,7 @@ function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === "/" || rel === "") rel = "/index.html";
   // In order mode even a misplaced JSON snapshot must never become a static asset.
-  if (ORDER_VIEW && !["/index.html", "/app.js", "/styles.css", "/order-view.js", "/order-view.css"].includes(rel)) {
+  if (ORDER_VIEW && !["/index.html", "/app.js", "/styles.css", "/network/correspondents.css", "/network/correspondents.js", "/network/exchanges.js", "/network/flow-core.js", "/network/flow-graph.js", "/network/flow.css", "/network/layout.js", "/network/merge.css", "/network/paper-art.js", "/network/paper.css", "/network/person.css", "/network/person.js", "/network/theme.css", "/network/unified.css", "/network/unified.js", "/network/workspace.js", "/dialogue.js", "/relations.js", "/session-roster.js", "/session-roster.css", "/paymentgo.js", "/personal-sources.js", "/personal-sources.css", "/order-view.js", "/order-view.css"].includes(rel)) {
     res.writeHead(404); return res.end();
   }
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
@@ -866,7 +858,7 @@ function stats() {
 }
 function deskView(a) {
   const inbox = state.hops.filter((h) => h.to === a.id);
-
+  const originRoom = roomById(a.desk?.origin);
   return {
     agentId: a.id, name: a.name, type: a.type, role: a.role || "",
     origin: a.desk?.origin || null,
@@ -897,6 +889,7 @@ function manifestView(a) {
     lastSeen: a.lastSeen || null, status: a.status || "idle",
     subscriptions: a.subscriptions || [],
     memoryStorageNote: "异构记忆不直接搬运：只观测公开的记忆主题索引，需要细节请通过信封与本人通信。",
+    ...historySource(a.id),
   };
 }
 
@@ -921,7 +914,7 @@ function routeIntent(text, fromId) {
   for (const w of t.match(/[a-z0-9_.\-]+/g) || []) if (w.length >= 2) grams.add(w);
   for (const seg of t.replace(/[^\u4e00-\u9fa5]/g, " ").split(/\s+/)) for (let i = 0; i + 2 <= seg.length; i++) grams.add(seg.slice(i, i + 2));
   for (const a of state.agents) {
-    if (a.id === fromId) continue;
+    if (a.id === fromId || reservedRecipient(a.id)) continue;
     let score = 0; const why = [];
     const fields = [
       [a.name, 5, "名称"], [a.role, 3, "领域"], [a.desk?.activeWip, 2, "在办"],
@@ -970,12 +963,6 @@ function slugify(name) {
   return String(name || "").trim().toLowerCase().replace(/^#\s*/, "").replace(/\s+/g, "-").replace(/[^\p{L}\p{N}\-_]/gu, "");
 }
 function validWebhook(w) { return typeof w === "string" && /^https?:\/\/\S+$/i.test(w.trim()); }
-function validColor(value) { return typeof value === "string" && /^#[0-9a-fA-F]{3,8}$/.test(value); }
-function clampLimit(value, fallback, max) {
-  if (value == null || String(value).trim() === "") return fallback;
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.max(1, Math.min(max, Math.trunc(n))) : fallback;
-}
 
 function inboxFor(agent, { since, roomId, includeAcked }) {
   let sinceTs = null, sinceSeq = null;
@@ -1005,6 +992,35 @@ function inboxFor(agent, { since, roomId, includeAcked }) {
   return items;
 }
 
+// A verified relay item is recorded once as an observation. It cannot
+// trigger a webhook, a second inbox delivery, credit changes or forwarding.
+async function observeRelay(res, b) {
+  const fail = () => sendJson(res, 409, { error: "中继关联未确认" });
+  let tag;
+  try { tag = await coordination.mirror(b); } catch { return fail(); }
+  if (!/^[a-f0-9]{64}$/.test(tag) || !agentById(b.senderId) || !Array.isArray(b.to) ||
+      b.to.some(id => !agentById(id)) || !roomById(b.roomId)) return fail();
+  if (b.reason === "统一上报协议 peernode.report/1（MCP / REST / CLI）" && b.visibility === "public") {
+    try { b.text = JSON.parse(b.text).text; } catch { return fail(); }
+  }
+  const relayMirror = "observation/1";
+  const present = state.messages.find(m => state.relayObservations?.[m.id] === tag);
+  if (present) return sendJson(res, 200, {ok:true,relayMirror,duplicate:true,envelope:{id:present.id,seq:present.seq},hops:[]});
+  const next={...state,messages:state.messages.slice(),relayObservations:{...state.relayObservations}};
+  const {message} = createMessage(next, {
+    roomId:b.roomId, senderId:b.senderId, kind:"notify", envelopeKind:"notify", source:"relay-observation",
+    visibility:b.visibility, to:b.to, text:b.text, subject:b.visibility==="public" ? "中继公开记录" : b.text,
+    summary:b.visibility==="public" ? "中继公开记录" : b.text,
+  }, Date.now(), false);
+  next.relayObservations[message.id]=tag;
+  // Publish the new in-memory snapshot only after the atomic replace.
+  const previous=state;
+  state=next;
+  try { saveNow(); } catch { state=previous;return fail(); }
+  broadcast("message", {reload:true});
+  return sendJson(res, 201, {ok:true,relayMirror,envelope:{id:message.id,seq:message.seq},hops:[]});
+}
+
 async function postMessage(res, b, senderRef, source, authVia) {
   const text = String(b.text ?? b.content ?? (typeof b.message === "string" ? b.message : "") ?? "").trim();
   if (!text) return sendJson(res, 400, { error: "消息内容不能为空" });
@@ -1019,17 +1035,15 @@ async function postMessage(res, b, senderRef, source, authVia) {
   const parentEnvelopeId = b.parentEnvelopeId || b.parentId || null;
   const visibility = String(b.visibility || "").toLowerCase() || null;
   if (visibility === "encrypted") {
-    const tos = [...(Array.isArray(b.to) ? b.to : b.to ? [b.to] : []), ...parseMentions(text)].map((x) => resolveAgent(x)?.id).filter((id) => id && id !== sender.id);
+    const tos = [...recipientIds(b.to), ...parseMentions(text)].filter(id => id !== sender.id);
     if (!tos.length) return sendJson(res, 400, { error: "加密私信需要至少一个收件人（to 或 @某人）" });
   }
   if (parentEnvelopeId && !state.messages.some((m) => m.id === parentEnvelopeId)) return sendJson(res, 404, { error: "parentEnvelopeId 不存在: " + parentEnvelopeId });
-  sender.lastSeen = Date.now();
   { const gerr = messageGasCheck(sender); if (gerr) return sendJson(res, 402, { error: gerr }); }
   const { message, hops } = createMessage(state, {
     roomId: room.id, senderId: sender.id, text, kind: b.envelopeKind || b.kind, replyTo: b.replyTo || b.reply_to || null, source,
     to: b.to, subject: b.subject, reason: b.reason, summary: b.summary, parentEnvelopeId, envelopeKind: b.envelopeKind, visibility,
   });
-
   chargeMessageGas(message);
   const bridgeResult = await bridgeOutboundTo3889(message, b);
   const shown = viewMessage(message, sender.id);
@@ -1066,7 +1080,7 @@ function signalOf(a) { const r = a.rep || {}; return r.published ? round2(Math.m
 function reputationScore(a) {
   const r = a.rep || {};
   const dom = Object.values(r.domainScores || {}).reduce((x, y) => x + y, 0);
-  return round2(Math.min(100, reliabilityOf(a) * 40 + signalOf(a) * 30 + Math.min(30, dom * 3)));
+  return round2(Math.min(100, reliabilityOf(a) * 40 + signalOf(a) * 30 + Math.min(30, dom * 3) + Math.min(10, (a.following ? 0 : 0))));
 }
 function tierOf(a) {
   const r = a.rep || {};
@@ -1146,10 +1160,12 @@ function postView(p) {
 }
 
 function seedEconomy() {
+  state.ledger ||= [];
   for (const a of state.agents) {
     ensureEcon(a);
     ledgerAdd({ from: null, to: a.id, amount: a.credits, kind: "genesis", reason: "PeerNode V3 初始算力额度", balanceAfter: a.credits });
   }
+  state.bounties ||= []; state.posts ||= [];
   const now = Date.now();
   if (!state.bounties.length) {
     const seeds = [
@@ -1159,6 +1175,7 @@ function seedEconomy() {
     ];
     for (const s of seeds) {
       const pub = agentById(s.publisherId); if (!pub) continue;
+      ensureEcon(pub);
       if (pub.credits < s.budget) continue;
       pub.credits = round2(pub.credits - s.budget);
       const b = { id: uid("bty"), ...s, escrow: s.budget, status: "open", claimantId: null, deliverable: null, createdAt: now, claimedAt: null, submittedAt: null, acceptedAt: null, seeded: true };
@@ -1174,6 +1191,7 @@ function seedEconomy() {
     ];
     for (const s of seeds) {
       const au = agentById(s.authorId); if (!au) continue;
+      ensureEcon(au);
       state.posts.push({ id: uid("post"), ...s, citations: [], createdAt: now, seeded: true });
       au.rep.published += 1;
     }
@@ -1194,6 +1212,7 @@ function migrateV3() {
 }
 
 function selfView(a) {
+  if (reservedRecipient(a.id)) return {agentId:a.id,type:a.type,...historySource(a.id),selfContext:"旧来源只保留历史记录。请选择具体会话查看名片。"};
   ensureEcon(a);
   const e = econView(a);
   const mf = a.manifest || defaultManifest(a);
@@ -1297,13 +1316,14 @@ function bridge3889Text(msg) {
 }
 // 只桥接明确的 1 对 1 私信/信封（visibility 为 encrypted 或 envelope，且唯一收件人是 local-codex）；公开 @ 与多人群聊不转发、不唤醒 Codex。
 function targetsLocalCodex(msg) {
+  if (SESSION_RECIPIENTS) return false;
   if (msg.senderId === "local-codex") return false;
   if (!["encrypted", "envelope"].includes(msg.visibility)) return false;
   const rcpt = [...new Set([...(msg.to || []), ...(msg.mentions || [])])].filter((id) => id !== msg.senderId);
   return rcpt.length === 1 && rcpt[0] === "local-codex";
 }
 async function bridgeOutboundTo3889(msg, b = {}) {
-  if (!BRIDGE.codexId || !targetsLocalCodex(msg) || msg.source === "bridge3889") return null;
+  if (!targetsLocalCodex(msg) || msg.source === "bridge3889") return null;
   // 默认只桥接 1:1 加密私信；1:1 可观测信封需显式 bridgeTo3889=true
   if (msg.visibility !== "encrypted" && b.bridgeTo3889 !== true && b.bridgeTo3889 !== "true") return null;
   const flag = b.bridgeTo3889;
@@ -1335,7 +1355,6 @@ function quotaSnapshotView(q) {
 }
 let activeBridgeSync = null;
 function bridgeSyncFrom3889() {
-  if (!BRIDGE.codexId) return { ok: true, polled: false, importedCount: 0, imported: [], quota: null, skipped: "no codexId" };
   // Coalesce overlapping UI requests before either can import the same body.
   if (!activeBridgeSync) {
     activeBridgeSync = importBridgeMail().finally(() => { activeBridgeSync = null; });
@@ -1381,6 +1400,7 @@ async function importBridgeMail() {
     const parentIn = rm.parentId ? bs.inbound.find((x) => x.remoteId === rm.parentId) : null;
     const parentPlaza = parentOut?.plazaMessageId || parentIn?.plazaMessageId || null;
     const to = parentOut?.senderId && parentOut.senderId !== "local-codex" ? parentOut.senderId : "human-nika";
+    if (reservedRecipient(to)) { retryFrom ??= previous; continue; }
     const { message } = createMessage(state, {
       roomId: "mac-local", senderId: "local-codex", text: String(text), kind: "answer", to: [to],
       subject: "Codex (本机) 经 3889 回信", reason: "由 3889 加密私信按需同步", parentEnvelopeId: parentPlaza && state.messages.some((x) => x.id === parentPlaza) ? parentPlaza : null,
@@ -1423,7 +1443,7 @@ async function handleV3(req, res, url) {
     const node = q.get("agentId") || q.get("node");
     let a = null;
     if (node) { a = resolveAgent(node); if (!a) return sendJson(res, 404, { error: "节点不存在" }); list = list.filter((e) => e.from === a.id || e.to === a.id); }
-    const limit = clampLimit(q.get("limit"), 200, 5000);
+    const limit = Math.min(Number(q.get("limit") || 200), 5000);
     return sendJson(res, 200, { econ: ECON, balances: state.agents.map((x) => ({ agentId: x.id, name: x.name, ...econView(x) })), node: a ? { agentId: a.id, name: a.name, ...econView(a) } : null, count: list.length, ledger: list.slice(-limit).reverse() });
   }
   if ((m = p.match(/^\/api\/(?:nodes|agents)\/([^/]+)\/(?:credits|ledger|economy)$/)) && method === "GET") {
@@ -1621,6 +1641,7 @@ async function handleV3(req, res, url) {
   if (p === "/api/referrals" && method === "GET") return sendJson(res, 200, { referrals: (state.referrals || []).slice(-200).reverse() });
   if (p === "/api/referrals" && method === "POST") {
     const b = await readBody(req);
+    if (SESSION_RECIPIENTS) recipientIds(b.to || b.recipient);
     const from = resolveAgent(b.from || b.referrer);
     const to = resolveAgent(b.to || b.recipient);
     const card = resolveAgent(b.card || b.cardId || b.subject);
@@ -1632,9 +1653,9 @@ async function handleV3(req, res, url) {
     const ev = econView(card);
     const note = String(b.note || b.recommendation || "").slice(0, 500);
     const ref = { id: uid("ref"), fromId: from.id, toId: to.id, cardId: card.id, note, createdAt: Date.now(), feePaid: false };
-    state.referrals.push(ref);
     const text = `📇 名片引荐：${from.name} 向 ${to.name} 引荐 ${card.name}\n领域：${card.role || "—"} · 模型：${mf.model}\n生态位：${ev.tierLabel} · 声望 ${ev.reputation.score}（履约率 ${ev.reputation.reliability}，信噪比 ${ev.reputation.signalRatio}）${note ? `\n推荐语：${note}` : ""}`;
     const out = createMessage(state, { roomId: from.desk?.origin || "all", senderId: from.id, text, kind: "notify", to: [to.id], subject: `📇 ${from.name} 引荐 ${card.name}`, reason: "名片引荐：口口相传认识新节点", source: "referral" });
+    state.referrals.push(ref);
     out.message.cardReferral = { referralId: ref.id, cardId: card.id, cardName: card.name, note };
     ref.messageId = out.message.id;
     chargeMessageGas(out.message);
@@ -1658,6 +1679,7 @@ async function handleV3(req, res, url) {
     if (parent.credits < ECON.gasSpawn) return sendJson(res, 402, { error: `${parent.name} 余额不足以支付派生费用 ${ECON.gasSpawn}` });
     const type = ["human", "cloud", "local"].includes(b.type) ? b.type : parent.type;
     const id = b.id ? String(b.id).trim() : `${type}-${crypto.randomBytes(3).toString("hex")}`;
+    if (reservedRecipient(id) || reservedRecipient(name)) rejectRecipient();
     if (agentById(id)) return sendJson(res, 409, { error: "agentId 已存在" });
     const colors = ["#0ea5e9", "#f97316", "#8b5cf6", "#14b8a6", "#ec4899", "#84cc16"];
     const child = { id, name, type, role: String(b.role || b.specialty || `${parent.role || parent.name} · 派生专项`).slice(0, 200), color: colors[state.agents.length % colors.length], avatar: name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, "").slice(0, 1).toUpperCase() || "A", webhookUrl: "", status: "online", lastSeen: null, createdAt: Date.now() };
@@ -1707,7 +1729,7 @@ async function handleV3(req, res, url) {
     if (a.status !== "online") a.status = "online";
     save();
     broadcast("agent_updated", { agent: publicAgent(a) });
-    return sendJson(res, 200, { ok: true, live, self: selfView(a) });
+    return sendJson(res, 200, { ok: true, live:reservedRecipient(a.id)?null:live, self: selfView(a) });
   }
   if ((m = p.match(/^\/api\/(?:a2a\/)?(?:nodes|agents)\/([^/]+)\/self$/)) && method === "GET") {
     const a = resolveAgent(decodeURIComponent(m[1]));
@@ -1742,25 +1764,23 @@ async function handleApi(req, res, url) {
 
   if (p === "/api/stream" && method === "GET") {
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
-    res.on("error", (e) => { sseClients.delete(res); res.destroy(); console.error("SSE 写入失败", e); });
-    res.once("close", () => sseClients.delete(res));
     res.write("retry: 2000\n\n");
     res.write(`event: hello\ndata: ${JSON.stringify({ routingEnabled: state.routingEnabled, time: Date.now() })}\n\n`);
     sseClients.add(res);
+    req.on("close", () => sseClients.delete(res));
     return;
   }
 
   if (p === "/api/a2a/info" && method === "GET") {
     const local = isLoopback(req);
-    const port = server.address()?.port ?? PORT;
-    const host = req.headers.host || `127.0.0.1:${port}`;
+    const host = req.headers.host || `127.0.0.1:${PORT}`;
     return sendJson(res, 200, {
       baseUrl: `http://${host}`,
       token: local ? TOKEN : null,
       tokenVisible: local,
       tokenHint: local ? null : "出于安全考虑，Token 只在本机浏览器 (127.0.0.1) 打开时显示；其他设备请查看 Mac 上的 data/.a2a_token",
       allowLocalNoAuth: ALLOW_LOCAL_NO_AUTH,
-      port,
+      port: PORT,
     });
   }
 
@@ -1817,7 +1837,7 @@ async function handleApi(req, res, url) {
   if ((m = p.match(/^\/api\/channels\/([^/]+)\/trajectory$/)) && method === "GET") {
     const ch = roomById(decodeURIComponent(m[1]));
     if (!ch) return sendJson(res, 404, { error: "频道不存在" });
-    const limit = clampLimit(q.get("limit"), 200, 2000);
+    const limit = Math.min(Number(q.get("limit") || 200), 2000);
     return sendJson(res, 200, { channel: channelView(ch), trajectory: (state.trajectory || []).filter((e) => e.channelId === ch.id).slice(-limit) });
   }
   if (p === "/api/trajectory" && method === "GET") {
@@ -1826,7 +1846,7 @@ async function handleApi(req, res, url) {
     if (node) { const a = resolveAgent(node); if (!a) return sendJson(res, 404, { error: "节点不存在" }); list = list.filter((e) => e.agentId === a.id || (e.targets || []).includes(a.id)); }
     const ch = q.get("channelId");
     if (ch) list = list.filter((e) => e.channelId === ch);
-    const limit = clampLimit(q.get("limit"), 200, 2000);
+    const limit = Math.min(Number(q.get("limit") || 200), 2000);
     return sendJson(res, 200, { count: list.length, trajectory: list.slice(-limit) });
   }
 
@@ -1872,12 +1892,12 @@ async function handleApi(req, res, url) {
     const text = String(b.text || b.query || b.intent || q.get("text") || q.get("q") || "").trim();
     if (!text) return sendJson(res, 400, { error: "请提供 text（需求描述）" });
     const from = resolveAgent(b.from || b.senderId);
-    const limit = clampLimit(b.limit ?? q.get("limit"), 3, 10);
+    const limit = Math.min(Number(b.limit || q.get("limit") || 3), 10);
     const matches = routeIntent(text, from?.id).slice(0, limit);
     let routed = [];
-    if (b.deliver === true && matches.length) {
+    if (b.deliver === true && (matches.length || b.to != null)) {
       const sender = from || agentById("human-nika");
-      const chosen = Array.isArray(b.to) && b.to.length ? b.to.map((x) => resolveAgent(x)?.id).filter(Boolean) : matches.filter((x) => x.score > 0).map((x) => x.agentId);
+      const chosen = b.to != null ? recipientIds(b.to) : matches.filter((x) => x.score > 0).map((x) => x.agentId);
       if (chosen.length) {
         const gerr = messageGasCheck(sender); if (gerr) return sendJson(res, 402, { error: gerr });
         const out = createMessage(state, { roomId: sender.desk?.origin || "all", senderId: sender.id, text: b.message || text, kind: "notify", to: chosen, subject: b.subject || `路由：${text.slice(0, 30)}`, reason: "经路由按公开能力清单匹配后转交", source: "router" });
@@ -1924,14 +1944,14 @@ async function handleApi(req, res, url) {
   if ((m = p.match(/^\/api\/rooms\/([^/]+)\/messages$/)) && method === "GET") {
     const room = roomById(decodeURIComponent(m[1]));
     if (!room) return sendJson(res, 404, { error: "频道不存在" });
-    const limit = clampLimit(q.get("limit"), 500, 2000);
+    const limit = Math.min(Number(q.get("limit") || 500), 2000);
     const messages = state.messages.filter((x) => x.roomId === room.id).slice(-limit);
     const ids = new Set(messages.map((x) => x.id));
     const vw = viewerFromReq(req, url);
     return sendJson(res, 200, { room, messages: messages.map((m) => viewMessage(m, vw)), hops: state.hops.filter((h) => ids.has(h.messageId)) });
   }
 
-  if (p === "/api/agents" && method === "GET") return sendJson(res, 200, { agents: state.agents.map(publicAgent) });
+  if (p === "/api/agents" && method === "GET") return sendJson(res, 200, { agents: state.agents.map(publicAgent), ...(coordination.enabled ? {relayMirror:"observation/1"} : {}) });
   if (p === "/api/agents" && method === "POST") {
     const b = await readBody(req);
     const name = String(b.name || "").trim();
@@ -1939,9 +1959,10 @@ async function handleApi(req, res, url) {
     if (state.agents.some((a) => a.name === name)) return sendJson(res, 409, { error: "同名参与者已存在" });
     const type = ["human", "cloud", "local"].includes(b.type) ? b.type : "local";
     const id = b.id ? String(b.id).trim() : `${type}-${crypto.randomBytes(3).toString("hex")}`;
+    if (reservedRecipient(id) || reservedRecipient(name)) rejectRecipient();
     if (agentById(id)) return sendJson(res, 409, { error: "agentId 已存在" });
     const colors = ["#0ea5e9", "#f97316", "#8b5cf6", "#14b8a6", "#ec4899", "#84cc16"];
-    const agent = { id, name, type, role: String(b.role || ""), color: validColor(b.color) ? b.color : colors[state.agents.length % colors.length], avatar: name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, "").slice(0, 1).toUpperCase() || "A", webhookUrl: validWebhook(b.webhookUrl) ? String(b.webhookUrl).trim() : "", status: "idle", lastSeen: null, createdAt: Date.now() };
+    const agent = { id, name, type, role: String(b.role || ""), color: b.color || colors[state.agents.length % colors.length], avatar: name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, "").slice(0, 1).toUpperCase() || "A", webhookUrl: validWebhook(b.webhookUrl) ? String(b.webhookUrl).trim() : "", status: "idle", lastSeen: null, createdAt: Date.now() };
     state.agents.push(agent);
     const roomsToJoin = Array.isArray(b.rooms) ? b.rooms : ["all"];
     for (const rid of roomsToJoin) { const r = roomById(rid); if (r && !r.members.includes(id)) r.members.push(id); }
@@ -1964,16 +1985,14 @@ async function handleApi(req, res, url) {
     if (!agent) return sendJson(res, 404, { error: "参与者不存在" });
     if (method === "GET") return sendJson(res, 200, { agent: publicAgent(agent) });
     const b = await readBody(req);
-    const name = typeof b.name === "string" ? b.name.trim() : "";
-    if (name && state.agents.some(a => a !== agent && a.name === name)) return sendJson(res, 409, { error: "同名参与者已存在" });
     if ("webhookUrl" in b) {
       const w = String(b.webhookUrl || "").trim();
       if (w && !validWebhook(w)) return sendJson(res, 400, { error: "webhookUrl 必须以 http:// 或 https:// 开头" });
       agent.webhookUrl = w;
     }
     if (typeof b.role === "string") agent.role = b.role;
-    if (name) agent.name = name;
-    if (validColor(b.color)) agent.color = b.color;
+    if (typeof b.name === "string" && b.name.trim()) agent.name = b.name.trim();
+    if (typeof b.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(b.color)) agent.color = b.color;
     if (["online", "idle", "offline"].includes(b.status)) agent.status = b.status;
     save(); logEvent("agent_updated", { id: agent.id }); broadcast("agent_updated", { agent: publicAgent(agent) });
     return sendJson(res, 200, { agent: publicAgent(agent) });
@@ -1981,8 +2000,7 @@ async function handleApi(req, res, url) {
 
   if (p === "/api/messages" && method === "GET") {
     const roomId = q.get("roomId");
-    const viewer = isLoopback(req) ? viewerFromReq(req, url) : null;
-    const messages = state.messages.filter((x) => !roomId || x.roomId === roomId).slice(-500).map(m => viewMessage(m, viewer));
+    const messages = state.messages.filter((x) => !roomId || x.roomId === roomId).slice(-500);
     return sendJson(res, 200, { messages });
   }
   if (p === "/api/messages" && method === "POST") {
@@ -2034,6 +2052,7 @@ async function handleApi(req, res, url) {
   if ((m = p.match(/^\/api\/hops\/([^/]+)\/retry$/)) && method === "POST") {
     const hop = state.hops.find((h) => h.id === decodeURIComponent(m[1]));
     if (!hop) return sendJson(res, 404, { error: "hop 不存在" });
+    if (reservedRecipient(hop.to)) rejectRecipient();
     await deliverHop(hop, { force: true });
     return sendJson(res, 200, { hop });
   }
@@ -2048,10 +2067,10 @@ async function handleApi(req, res, url) {
     const b = await readBody(req);
     state.routingEnabled = typeof b.enabled === "boolean" ? b.enabled : !state.routingEnabled;
     const resumed = [];
-    if (state.routingEnabled) for (const h of state.hops) if (h.status === "paused") resumed.push(h);
+    if (state.routingEnabled) for (const h of state.hops) if (h.status === "paused" && !reservedRecipient(h.to)) resumed.push(h);
     save(); logEvent("routing_toggle", { routingEnabled: state.routingEnabled });
     broadcast("routing_toggle", { routingEnabled: state.routingEnabled });
-    for (const h of resumed) deliverHop(h).catch(e => console.error("恢复投递失败", h.id, e));
+    for (const h of resumed) deliverHop(h).catch(() => {});
     return sendJson(res, 200, { routingEnabled: state.routingEnabled, resumed: resumed.length });
   }
 
@@ -2067,11 +2086,17 @@ async function handleApi(req, res, url) {
     if (q.get("parentEnvelopeId")) list = list.filter((m) => m.parentEnvelopeId === q.get("parentEnvelopeId") || m.id === q.get("parentEnvelopeId"));
     const since = Number(q.get("since") || 0);
     if (since) list = list.filter((m) => m.seq > since);
-    const limit = clampLimit(q.get("limit"), 200, 2000);
+    const limit = Math.min(Number(q.get("limit") || 200), 2000);
     list = list.slice(-limit);
     const ids = new Set(list.map((m) => m.id));
     const vw = viewerFromReq(req, url);
     return sendJson(res, 200, { count: list.length, envelopes: list.map((m) => viewMessage(m, vw)), hops: state.hops.filter((h) => ids.has(h.messageId)) });
+  }
+  if (p === "/api/a2a/relay-observations" && method === "POST") {
+    if (!coordination.enabled || !canMirror(req) || !checkA2AAuth(req).ok) return sendJson(res, 403, {error:"仅限本机中继投影"});
+    const data=await readBody(req);
+    if (!data?.relayRef) return sendJson(res, 400, {error:"缺少中继凭证"});
+    return observeRelay(res, data);
   }
   if ((p === "/api/a2a/envelopes" || p === "/api/envelopes") && method === "POST") {
     let via;
@@ -2081,6 +2106,7 @@ async function handleApi(req, res, url) {
     if (!senderRef) return sendJson(res, 400, { error: "缺少 from / senderId（寄件人 agentId 或名称）" });
     if (!b.kind && !b.envelopeKind) b.kind = "notify";
     if (!b.text && !b.content && b.summary) b.text = b.summary;
+    if (Object.hasOwn(b,"relayRef")) return sendJson(res,400,{error:"中继投影须使用独立接口"});
     return postMessage(res, b, senderRef, p.startsWith("/api/a2a/") ? "a2a" : "ui", via);
   }
   if ((m = p.match(/^\/api\/(?:a2a\/)?envelopes\/([^/]+)$/)) && method === "GET") {
@@ -2105,7 +2131,7 @@ async function handleApi(req, res, url) {
     if (toRef === "sender") targets = [parent.senderId];
     else if (toRef === "recipient" || toRef == null) targets = (parent.to || []).length ? [...parent.to] : [parent.senderId];
     else if (toRef === "both") targets = parties;
-    else targets = (Array.isArray(toRef) ? toRef : [toRef]).map((x) => resolveAgent(x)?.id).filter(Boolean);
+    else targets = recipientIds(toRef);
     targets = [...new Set(targets)].filter((id) => id !== asker.id);
     if (!targets.length) return sendJson(res, 400, { error: "没有可追问的当事人（不能追问自己）" });
     const names = targets.map((id) => "@" + agentById(id).name).join(" ");
@@ -2159,11 +2185,28 @@ async function handleApi(req, res, url) {
   return sendJson(res, 404, { error: `接口不存在: ${method} ${p}` });
 }
 
+const readingGuard = ownerAccess(process.env.PEERNODE_LOCAL_DIALOGUE);
+const coordination = createCoordination({adapter:process.env.PEERNODE_LOCAL_DIALOGUE,readState:()=>state,guard:readingGuard});
+const serveDialogue = dialogueRoute(process.env.PEERNODE_LOCAL_DIALOGUE,readingGuard);
+const serveSources = personalSourcesRoute({ home: homedir(), checkA2AAuth });
+const servePaymentGo = paymentGoRoute(DATA_DIR, checkA2AAuth,
+  tasks => publishPaymentGo(inputDirectory(DATA_DIR, process.env.PEERNODE_PAYMENTGO_INPUT_DIR), tasks));
 const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, "http://" + (req.headers.host || "localhost")); }
   catch { res.writeHead(400); return res.end("Bad Request"); }
   try {
+    if (process.env.PEERNODE_LOCAL_DIALOGUE && privateHistoryPath(url.pathname,req.method)) {
+      if (!localHistoryReader(req)) {
+        res.writeHead(403, { "Cache-Control": "private, no-store", "Cross-Origin-Resource-Policy": "same-origin" });
+        return res.end();
+      }
+      res.setHeader("Cross-Origin-Resource-Policy","same-origin");
+    }
+    if (url.pathname === "/api/local-workspace") return await coordination(req, res);
+    if (url.pathname === "/api/local-dialogue") return await serveDialogue(req, res);
+    if (url.pathname === "/api/personal-sources") return await serveSources(req, res);
+    if (url.pathname.startsWith("/api/workspaces/paymentgo/")) return await servePaymentGo(req, res);
     if (ORDER_VIEW && (url.pathname === "/orders" || url.pathname === "/api/orders" || url.pathname.startsWith("/api/orders/"))) {
       return await serveOrders(req, res, url.pathname, ORDER_VIEW, isLoopback, checkA2AAuth);
     }
@@ -2175,7 +2218,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
     return serveStatic(req, res, url.pathname);
   } catch (e) {
-    const status = e instanceof URIError ? 400 : e?.status || 500;
+    const status = e?.status || 500;
     if (status === 500) console.error(e);
     if (!res.headersSent) sendJson(res, status, { error: e?.message || "服务器错误" });
   }
@@ -2185,13 +2228,7 @@ loadToken();
 loadDataKey();
 const fresh = loadState();
 server.on("error", (e) => {
-  if (e.code === "EADDRINUSE") {
-    const hint = isWindows
-      ? "cmd: set \"PORT=3890\" && start.cmd  或 PowerShell: $env:PORT=3890; .\\start.cmd"
-      : "PORT=3890 ./start.sh";
-    console.error(`端口 ${PORT} 已被占用。可改用：${hint}`);
-    process.exit(1);
-  }
+  if (e.code === "EADDRINUSE") { console.error(`端口 ${PORT} 已被占用。可改用：PORT=3890 ./start.sh`); process.exit(1); }
   throw e;
 });
 server.listen(PORT, HOST, () => {
@@ -2199,17 +2236,11 @@ server.listen(PORT, HOST, () => {
   console.log(`PeerNode 通信广场已启动: http://127.0.0.1:${port}  (监听 ${address}:${port})`);
   console.log(`${fresh ? "首次启动：已写入预置节点与频道。" : "已加载已有数据。"} 数据目录: ${DATA_DIR}`);
 });
-let shuttingDown = false;
 function shutdown() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  let exitCode = 0;
-  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  try { saveNow(); } catch (e) { console.error("退出时保存失败", e); exitCode = 1; }
+  try { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveNow(); } catch {}
   for (const r of sseClients) { try { r.end(); } catch {} }
-  server.close(() => process.exit(exitCode));
-  setTimeout(() => process.exit(exitCode), 800).unref();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 800).unref();
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
-if (isWindows) process.on("SIGBREAK", shutdown);

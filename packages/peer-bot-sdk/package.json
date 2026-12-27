@@ -1,0 +1,50 @@
+{
+  "name": "@peernode/peer-bot-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Universal Bot -> Session -> Turn SDK and adapter kit for PeerNode (Codex, DSH, Freehand, and custom runtimes).",
+  "main": "./src/index.mjs",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./human-identity": {
+      "types": "./types/index.d.ts",
+      "import": "./src/human-identity.mjs"
+    },
+    "./session-store": {
+      "types": "./types/index.d.ts",
+      "import": "./src/session-store.mjs"
+    },
+    "./gateway-client": {
+      "types": "./types/index.d.ts",
+      "import": "./src/gateway-client.mjs"
+    },
+    "./adapters": {
+      "types": "./types/index.d.ts",
+      "import": "./src/adapters/index.mjs"
+    },
+    "./adapters/codex": {
+      "types": "./types/index.d.ts",
+      "import": "./src/adapters/codex.mjs"
+    },
+    "./adapters/dsh": {
+      "types": "./types/index.d.ts",
+      "import": "./src/adapters/dsh.mjs"
+    },
+    "./adapters/freehand": {
+      "types": "./types/index.d.ts",
+      "import": "./src/adapters/freehand.mjs"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "example": "node examples/minimal-bot.mjs"
+  }
+}

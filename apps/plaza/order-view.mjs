@@ -116,16 +116,58 @@ export function verifyWindowsAclSync(filePath) {
 const TTL = 5 * 60_000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const STATES = new Set(["queued", "running", "waiting", "review", "ready", "sent", "cancelled", "blocked"]);
-const RESOURCE = /^(?:inference|(?:inference|screen|container):[\p{L}\p{N}][\p{L}\p{N}_.-]{0,31})$/u;
+const RESOURCE = /^(?:inference|contract:local|(?:inference|screen|container):[\p{L}\p{N}][\p{L}\p{N}_.-]{0,31})$/u;
 const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
 const count = value => Number.isSafeInteger(value) && value >= 0;
+const FORMATION_FIELDS = ["key", "revision", "updatedAt", "mode", "shape", "reason", "generation",
+  "acceptedExamples", "roles", "links", "elapsedMs", "tokens"];
+const LINK_FIELDS = ["from", "to", "items"];
+const exact = (value, fields) => value !== null && typeof value === "object" && !Array.isArray(value) &&
+  Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+const within = (value, max) => count(value) && value >= 1 && value <= max;
 
 function requireValid(ok) {
   if (!ok) throw new Error("invalid snapshot");
 }
 
+// Optional, all-or-nothing display data. A malformed extension must neither
+// block order reads nor become part of the waiting-round validator below.
+function projectFormations(formations, rows) {
+  if (!Array.isArray(formations) || formations.length > rows.length) return;
+  const unmatched = new Map(rows.map(row => [row.key, row]));
+  const result = [];
+  for (const entry of formations) {
+    if (!exact(entry, FORMATION_FIELDS)) return;
+    const { key, revision, updatedAt, mode, shape, reason, generation, acceptedExamples, roles, links, elapsedMs, tokens } = entry;
+    const row = unmatched.get(key);
+    if (!row || revision !== row.revision || updatedAt !== row.updatedAt ||
+        !["solo", "review", "parallel", "contract", "modules", "shared"].includes(mode) ||
+        !["local", "independent", "dependent", "dag"].includes(shape) ||
+        !["boundary", "reuse", "protected", "guard", "fixed", "solo", "rules", "observed"].includes(reason) ||
+        !count(generation) || !count(acceptedExamples) || acceptedExamples > 8 ||
+        (mode==="shared" ? roles!==0 || tokens!==0 || reason!=="rules" : !within(roles, 64)) ||
+        !Array.isArray(links) || links.length > roles * (roles - 1) ||
+        !(elapsedMs === null || count(elapsedMs)) || !(tokens === null || count(tokens))) return;
+    unmatched.delete(key);
+    const seen = new Set();
+    const edges = [];
+    for (const link of links) {
+      if (!exact(link, LINK_FIELDS)) return;
+      const { from, to, items } = link;
+      if (!within(from, roles) || !within(to, roles) || from === to || !within(items, 64)) return;
+      const pair = from + ":" + to;
+      if (seen.has(pair)) return;
+      seen.add(pair);
+      edges.push({ from, to, items });
+    }
+    result.push({ key, revision, updatedAt, mode, shape, reason, generation, acceptedExamples, roles,
+      links: edges, elapsedMs, tokens });
+  }
+  return result;
+}
+
 // Never forward a raw object from disk, even if the producer adds new fields.
-function project({ schema, generatedAt, expert, orders, resources }) {
+function project({ schema, generatedAt, expert, orders, resources, formations }) {
   requireValid(["peernode.orders/1", "botnode.orders/1"].includes(schema) &&
     count(generatedAt) && generatedAt <= Date.now());
   requireValid(matches(/^[\p{L}\p{N}][\p{L}\p{N} ._·-]{0,59}$/u, expert));
@@ -146,7 +188,10 @@ function project({ schema, generatedAt, expert, orders, resources }) {
     requireValid(state === "waiting" ? matches(UUID, waitId) : waitId === null);
     return { key, orderId, state, revision, updatedAt, resources: needs, waitId };
   });
-  return { schema, generatedAt, expert, orders: rows, resources: pools };
+  const snapshot = { schema, generatedAt, expert, orders: rows, resources: pools };
+  const decisions = projectFormations(formations, rows);
+  if (decisions) snapshot.formations = decisions;
+  return snapshot;
 }
 
 // Check the opened descriptor, not a pathname that can change between stat and read.

@@ -1,0 +1,25 @@
+Portable description of the live internal-events.mjs hook that projects the
+Grok Bot mirror ledger and Antigravity metadata into the 3888 owner view.
+The surrounding reader stays local; only this hook and mirror-sources.mjs are published.
+
+1. Add import:
+   import {mergeGrokMirrors,antigravity} from './mirror-sources.mjs'
+
+2. Rename the existing relay-only grok reader to grokRelay, then add:
+   export function grok(ctx,selected){
+     // Mirror ledger rows are display-only records from 3892; they never touch 3889 delivery.
+     if(selected){
+       const hit=mergeGrokMirrors(ctx,null,selected)
+       if(hit&&typeof hit.text==='string')return hit
+       return grokRelay(ctx,selected)
+     }
+     let base
+     try{base=grokRelay(ctx)}catch{base=null}
+     return mergeGrokMirrors(ctx,base)
+   }
+
+3. In nativeIndex, read antigravity as a third source:
+   for(const [name,read] of [['dsh',dsh],['grok',grok],['antigravity',antigravity]]){
+
+4. In nativeBody:
+   if(entry.source==='antigravity')return antigravity(ctx,entry)

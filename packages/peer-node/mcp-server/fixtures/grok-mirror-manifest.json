@@ -1,0 +1,5 @@
+{ "schema": "fixture", "nodes": [
+  { "slug": "human-nika", "name": "Owner", "kind": "human", "runtime": "真实世界 · 地球", "peerId": "n_hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" },
+  { "slug": "bot-nika-core", "name": "Coordinator bot", "kind": "bot", "runtime": "Grok Bot", "peerId": "n_ccccccccccccccccccccccccccccccccccccccccccc" },
+  { "slug": "bot-dbd17b4d", "name": "Builder bot", "kind": "bot", "runtime": "Grok Bot", "peerId": "n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+] }

@@ -1,0 +1,41 @@
+#personalSources {flex:1; min-height:0; overflow:auto; color:#323430; padding:44px 25px 50px; background:#fafaf8 radial-gradient(#e5e5df .65px,transparent .8px) 0 0 / 12px 12px}
+.ps-paper,.ps-empty {max-width:860px;margin:auto}
+.ps-paper header {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ps-paper h1,.ps-paper h2,.ps-paper strong {font-family:var(--pn-serif,serif);font-weight:650}
+.ps-paper h1 {font-size:34px;letter-spacing:.02em;display:flex;align-items:center;gap:14px}
+.ps-paper h1 small {font:400 14px/1.3 system-ui;color:#656862;border-left:1px solid #c9cbc5;padding-left:14px}
+.ps-paper header button {background:white;border:1px solid #c2c4bf;padding:7px 13px;border-radius:6px;box-shadow:0 2px #e1e1de;cursor:pointer;font-size:13px}
+.ps-paper .ps-address {font-size:12px;display:block;color:#656761;margin-top:8px;overflow-wrap:anywhere}
+.ps-flow {display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:40px;margin:34px 0;border-block:1px solid #c2c4be;padding:26px 0}
+.ps-flow section {display:grid;gap:8px;position:relative}
+.ps-flow section+section:before {content:"→";position:absolute;left:-36px;top:26px;font:24px Georgia,serif;color:#73786f}
+.ps-flow small,.ps-counts span {font-size:13px;color:#65695f}
+.ps-flow strong {font-size:20px;overflow-wrap:anywhere}
+.ps-flow span {font-size:13px;color:#436552}
+.ps-counts {display:flex;gap:clamp(28px,7vw,74px);margin-bottom:16px}
+.ps-counts strong {display:block;font-size:32px;line-height:1.4;font-variant-numeric:tabular-nums}
+.ps-paper p {font-size:14px;line-height:1.8;margin:8px 0;color:#555851}
+.ps-results {padding-block:23px;margin:27px 0 17px;border-block:1px solid #d0d2cb}
+.ps-paper h2 {font-size:22px;margin:0}
+.ps-results ul {display:flex;gap:8px 20px;flex-wrap:wrap;padding:0;list-style:none;margin:14px 0;font-size:14px}
+.ps-results summary {cursor:pointer;color:#425d51;font-size:13px;margin-top:14px}
+.ps-paper footer {font-size:13px;line-height:1.7;color:#686c65}
+@media(max-width:680px) {
+ #personalSources {padding:23px 17px 34px}
+ .ps-flow {grid-template-columns:1fr;gap:15px;padding:18px 0;margin-block:20px}
+ .ps-flow section {grid-template-columns:92px 1fr;gap:3px 10px;align-items:center}
+ .ps-flow strong {font-size:17px}
+ .ps-flow span {grid-column:2}
+ .ps-flow section+section:before {display:none}
+ .ps-counts {justify-content:space-between;gap:6px}
+ .ps-counts strong {font-size:24px}
+ .ps-paper h1 {font-size:26px;gap:8px}
+ .ps-paper h1 small {padding-left:8px}
+ .ps-paper header button {padding:6px 9px}
+}
+@media(max-width:470px) {
+ .topbar .pn-pages {gap:5px}
+ .topbar .pn-pages button {padding-inline:2px;font-size:12px}
+ .topbar .pn-brand svg {width:24px}
+ .topbar .topbar-actions {gap:6px}
+}

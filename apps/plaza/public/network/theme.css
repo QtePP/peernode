@@ -1,0 +1,107 @@
+/* Shared foundation. No channel, task or graph logic here. */
+:root {
+  color-scheme: light;
+  --pn-bg:#fcfcfb; --pn-panel:#fcfcfb; --pn-tint:#fffffd; --pn-line:#edecec;
+  --pn-ink:#393938; --pn-muted:#666666; --pn-accent:#4e4d4c; --pn-warn:#5e5a58;
+  --pn-ok:#525553; --pn-error:#5c5656; --pn-mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --pn-bar:64px; --pn-fast:155ms; --pn-ease:cubic-bezier(.2,.75,.24,1);
+  --line:var(--pn-line);--bg:var(--pn-bg);--text:var(--pn-ink);
+  font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+}
+body {margin:0;background:var(--pn-bg);color:var(--pn-ink)}
+button,a,input,select,textarea {touch-action:manipulation}
+.pn-head {
+  position:relative;z-index:5; min-width:0; flex:0 0 var(--pn-bar); height:var(--pn-bar);
+  display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  padding:0 clamp(16px,2vw,32px); gap:16px; background:#fcfcfb;
+  color:var(--pn-ink);border-bottom:1px solid var(--pn-line);
+}
+.pn-head a,.pn-head button {appearance:none;border:0;display:inline-flex;align-items:center;justify-content:center;
+  background:none;cursor:pointer;gap:7px;color:inherit;font:inherit;line-height:1.25;text-decoration:none;
+  border-radius:8px;min-height:40px;white-space:nowrap;padding:0 10px;
+  transition:color var(--pn-fast),transform var(--pn-fast) var(--pn-ease),background-color var(--pn-fast)}
+.pn-head :is(a,button):focus-visible {outline:2px solid var(--pn-accent);outline-offset:-2px}
+.pn-head :is(.pn-brand,.pn-tools),.pn-head nav,.pn-status {display:flex;align-items:center;min-width:0}
+.pn-head .pn-brand {justify-self:start;gap:10px;padding:0;white-space:nowrap}
+.pn-brand b {font-size:20px;letter-spacing:-.65px;font-weight:675;color:#393938}
+.pn-brand span {border-left:1px solid #d4d4cf;font-size:14px;color:#5a5a5a;padding-left:13px;letter-spacing:.6px}
+.pn-head nav {height:100%;gap:10px;position:relative;justify-content:center}
+.pn-head nav :is(a,button) {position:relative;height:100%;padding:0 13px;color:#5a5a5a;font-size:14px;font-weight:550}
+.pn-head nav svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
+.pn-head nav [aria-current],.pn-head nav :is(button,a):hover{color:var(--pn-accent)}
+.pn-head nav [aria-current]::after {content:"";position:absolute;inset:auto 11px 0; height:2px;background:var(--pn-accent);box-shadow:0 -3px 13px #4e4d4c8c}
+.pn-tools {gap:12px;justify-self:end;justify-content:flex-end}
+.pn-status {color:var(--pn-warn);font-size:12px;gap:5px;white-space:nowrap}
+.pn-status.ok {color:var(--pn-ok)}
+.pn-orb {width:27px;height:27px;display:grid;place-items:center;position:relative;color:inherit;flex:none}
+.pn-orb::after {content:'';width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:none}
+.pn-orb[data-loaded]::after {display:none}
+.pn-orb canvas{width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+.pn-tools .pn-toggle {width:40px;padding:0;color:var(--pn-muted)}
+.pn-tools .pn-toggle:hover,.pn-tools .pn-toggle[aria-pressed=true]{color:var(--pn-accent);background:#f6f6f5}
+.pn-tools .pn-compose {background:var(--pn-accent);color:#fcfcfb;font-weight:650;padding:0 15px;font-size:13px;border:1px solid #4e4d4c}
+.pn-tools .pn-compose[aria-current],.pn-tools .pn-compose:hover {background:#4e4d4c}
+.pn-head .pn-compose:focus-visible {outline-color:white;outline-offset:2px}
+html[data-pn-motion=on] .pn-head :is(a,button):active {transform:scale(.97)}
+html[data-pn-motion=off] *,html[data-pn-motion=off] *::before,html[data-pn-motion=off] *::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}
+@media(max-width:1120px){
+ .pn-brand span {display:none}
+ .pn-tools {gap:7px}
+ .pn-head nav {gap:3px}
+ .pn-head nav :is(a,button){padding:0 10px}
+}
+@media(max-width:905px){
+ .pn-head {grid-template-columns:auto 1fr auto;gap:9px}
+ .pn-head .pn-brand {gap:5px}
+ .pn-brand b {font-size:17px}
+ .pn-brand svg {width:28px}
+ .pn-head nav :is(a,button){font-size:13px;padding:0 8px}
+ .pn-tools .pn-compose {padding:0 10px}
+}
+@media(max-width:780px) {
+ :root {--pn-bar:54px}
+ .pn-head {gap:6px;padding:0 11px}
+ .pn-head nav :is(a,button){font-size:13px;min-width:40px;padding:0 6px}
+ .pn-head nav [aria-current]::after {left:5px;right:5px}
+ .pn-tools .pn-toggle {width:34px}
+ .pn-status {font-size:11px}
+}
+@media(max-width:655px){
+ .pn-status {font-size:11px;gap:3px}
+ .pn-status .pn-orb {width:16px;height:16px}
+ .pn-head nav svg {display:none}
+ .pn-head .pn-brand b {font-size:16px}
+ .pn-tools .pn-compose {width:40px;padding:0}
+ .pn-compose span {display:none}
+ .pn-tools {gap:4px}
+}
+@media(max-width:445px){
+ .pn-head {padding:0 8px;gap:4px}
+ .pn-head .pn-brand {gap:3px}
+ .pn-head .pn-brand b {font-size:14px}
+ .pn-head .pn-brand svg {width:24px}
+ .pn-head nav {gap:1px}
+ .pn-head nav :is(a,button){font-size:12px;padding:0 4px}
+}
+/* Keep connection failures readable even with the narrowest toolbar. */
+@media(max-width:480px){
+ #pnHeader .pn-brand {height:48px;padding-bottom:13px}
+ #pnHeader .pn-status {position:absolute;bottom:7px;left:41px;line-height:13px;font-size:10px;gap:3px;pointer-events:none}
+ #pnHeader .pn-status .pn-orb {width:10px;height:10px}
+ #pnHeader .pn-status .pn-orb::after {width:5px;height:5px}
+}
+@media(max-width:445px){
+ #pnHeader .pn-status {left:35px}
+}
+@media(max-width:367px){
+ .pn-head .pn-brand b {display:none}
+ #pnHeader .pn-brand {width:62px}
+ #pnHeader .pn-brand svg {height:22px;width:22px}
+ #pnHeader .pn-status {left:8px;width:62px;justify-content:center}
+}
+/* The read-only order page has no shell script. Its controls use instant
+   color changes even when opened independently with motion disabled. */
+body.pn-orders .pn-head :is(a,button),body.pn-orders .btn {transition:none}
+@media(prefers-reduced-motion:reduce){
+ *, *::before, *::after { transition:none!important;animation:none!important;scroll-behavior:auto!important }
+}
