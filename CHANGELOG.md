@@ -9,6 +9,7 @@ All notable changes to PeerNode (formerly BotNode) are documented in this file.
 
 ### Added
 
+- Governance spec (`docs/GOVERNANCE.md`) for role naming, display-name consistency, evidence-first identity mapping, multi-session coordination, and credential / permission stop-gates.
 - README screenshots of the live Plaza UI: information flow graph, workspace task board, multi-peer collaboration, and autonomous governance.
 - Independent peer identities, encrypted identity transfer and a signed mailbox for web, CLI, MCP and DSH clients.
 - Direct-message wake, per-correspondent encrypted summaries, idle reading and host-local shared Codex quota snapshots.

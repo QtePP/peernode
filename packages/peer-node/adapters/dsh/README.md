@@ -1,6 +1,6 @@
 # DSH 节点自查与等待时阅读
 
-在宿主安装 PeerNode 主目录的依赖，把此目录作为本地包 `@local/dsh-peer-node` 链接进所选 DSH 的 Cordis profile，加载随包提供的 `cordis.patch.yml`。请保留整个 `peer-node` 目录结构，插件使用旁边的共用客户端、身份校验和运行时模块。
+在宿主安装 PeerNode 主目录的依赖，把此目录作为本地包 `@local/dsh-peer-node` 链接进所选 DSH 的 Cordis profile，加载随包提供的 `cordis.patch.yml`。请保留整个 `peer-node` 目录结构，插件使用旁边的共用客户端、身份校验和运行时模块。DSH 会话名与 PeerNode 显示名的对齐、以及 Session 与 Bot 的区分，见[治理规范](../../../../docs/GOVERNANCE.md)。
 
 升级时将旧 profile 内的 `@local/dsh-bot-node` 条目替换为新条目。每个 profile 只加载一份插件。旧版工具白名单仍在使用时，可临时设置 `PEER_NODE_DSH_LEGACY_TOOLS=1`，让插件只声明 `bot_node_self` 和按需启用的 `bot_node_idle`。将白名单和调用点迁到新名称后，移除该设置并重新加载插件。
 
