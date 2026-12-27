@@ -14,6 +14,9 @@
     "./orders": "./lib/order-desk.mjs",
     "./order-runtime": "./lib/order-runtime.mjs",
     "./session-bots": "./lib/session-bots.mjs",
+    "./codex-creation": "./adapters/codex/creation.mjs",
+    "./codex-hive": "./adapters/codex/hive.mjs",
+    "./participation": "./lib/participation.mjs",
     "./codex-identity": "./adapters/codex/identity.mjs"
   },
   "engines": {"node": ">=24"},

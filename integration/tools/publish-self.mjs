@@ -13,9 +13,12 @@ assert.equal(process.platform,'darwin','This optional Desktop bundle targets mac
 process.umask(0o077)
 const src=fileURLToPath(new URL('../../',import.meta.url))
 const root=join(homedir(),'Library/Application Support/PeerNode/self-view')
-const paths=['bot-self','session-bots','bot-context','bot-collaboration','bot-tools','role-evidence','role-mailbox','store','order-wire','fs-security']
+const paths=['bot-self','session-bots','bot-context','bot-collaboration','bot-tools','role-evidence','role-mailbox',
+ 'store','order-wire','fs-security','participation','native-tasks']
  .map(n=>'packages/peer-node/lib/'+n+'.mjs')
+paths.push('packages/peer-node/adapters/codex/creation.mjs','packages/peer-node/adapters/codex/hive.mjs')
 if(process.argv[2]==='--with-dsh') paths.push('integration/dsh-identity-host.mjs','integration/dsh-desktop.mjs',
+ 'integration/dsh-creation.mjs','integration/dsh-task-observer.mjs','integration/dsh-task-proof.mjs','integration/dsh-participate.mjs',
  'integration/dsh-desktop-read.mjs','integration/peernode-local/session-bots/dsh-team.mjs','integration/peernode-local/session-bots/core.mjs')
 else assert.equal(process.argv[2],'--core')
 assert.equal(process.argv.length,3)

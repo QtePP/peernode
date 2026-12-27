@@ -70,6 +70,17 @@ test('unbound native-only Bot cannot receive a foreign pin or silently upgrade',
   assert.throws(()=>tools.prompt())
   assert.equal((await create().call('peernode_self')).bindingStatus,'bound')
 })
+test('a participant projection with a colliding display prefix cannot replace the original identity',async t=>{
+  const {core,sid,source}=fixture(t)
+  const extra={subjectSid:sid.slice(0,12)+'a'.repeat(52),subjectPeer:core.restore(sid).peerRef,
+    sidPrefix:sid.slice(0,12),grantsExecution:false}
+  const tools=createSelfTools({core,sid,current:()=>source,participation:()=>extra})
+  await assert.rejects(tools.call('peernode_self'),{status:409})
+  extra.subjectSid=sid
+  extra.subjectPeer='b'.repeat(64)
+  await assert.rejects(tools.call('peernode_self'),{status:409})
+  tools.dispose()
+})
 test('step scope, name conflicts, revocation and disposal are checked on invocation',async t=>{
   const {create}=fixture(t)
   let allowed=true,existing=[]

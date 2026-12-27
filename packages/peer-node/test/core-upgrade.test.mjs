@@ -8,7 +8,7 @@ import { openSessionBots, createBotTools } from 'peer-node/session-bots'
 
 // Generate a private, disposable v4-shaped DB. All identifiers are inert;
 // no private material, native sessions, network or running stores are used.
-test('v4 keeps profiles and lineage, never elevates a past pair to group consent, and reopens v5',async t=>{
+test('v4 keeps profiles and native parents, never infers a creator or group consent, and reopens v8',async t=>{
   const root=mkdtempSync(join(realpathSync(tmpdir()),'core-upgrade-'))
   const file=join(root,'index.sqlite')
   let core=openSessionBots({file})
@@ -28,7 +28,10 @@ test('v4 keeps profiles and lineage, never elevates a past pair to group consent
   core=null
   const db=new DatabaseSync(file)
   try {
-    db.exec(`DROP TABLE bot_delegations;
+    db.exec(`DROP TABLE bot_availability;
+      DROP TABLE bot_membership_pins;
+      DROP TABLE bot_native_births;
+      DROP TABLE bot_delegations;
       ALTER TABLE bots DROP COLUMN issuerPeerRef;
       ALTER TABLE bot_invites DROP COLUMN roster;
       PRAGMA user_version=4;`)
@@ -37,7 +40,8 @@ test('v4 keeps profiles and lineage, never elevates a past pair to group consent
   } finally {db.close()}
   core=openSessionBots({file})
   assert.equal(core.restore(member.sid).peerRef,old.peerRef)
-  assert.equal(core.lineage(member.sid).creatorSid,lead.sid)
+  assert.equal(core.lineage(member.sid).nativeParentSid,lead.sid)
+  assert.equal(core.lineage(member.sid).creatorSid,null)
   assert.equal(core.contextFor(member.sid).latest.summary,'核对中')
   assert.equal(core.teams(member.sid).offers[0].current,false)
   const plan={teamId:'scope',leadSid:lead.sid,memberSids:[lead.sid,member.sid]}

@@ -2,10 +2,11 @@
 // deliberately absent. The caller supplies a previously verified native view.
 import { createSelfTools, selfDefinitions, sessionBotId } from './peernode-local/session-bots/core.mjs'
 import { observeDshTeam } from './peernode-local/session-bots/dsh-team.mjs'
+import { cooperationSpec } from '../packages/peer-node/lib/participation.mjs'
 
 const check = (ok, code) => { if (!ok) throw Error(code) }
 const service = (ctx, name) => typeof ctx.get === 'function' ? ctx.get(name) : ctx[name]
-const names = selfDefinitions().map(tool => tool.name)
+const names = [...selfDefinitions().map(tool => tool.name),'peernode_cooperate']
 const warn = ctx => ctx.logger?.warn?.('PeerNode 本人状态暂不可核实，本次不提供身份或工具。')
 
 // Read-only Cordis entry. Never mix this mode with a standalone mailbox.
@@ -42,10 +43,12 @@ function asDshTool(spec, agent, entry, tools, nativeStatus) {
       checkStep()
       await entry.beforeCall(exec.signal)
       checkStep()
-      const result = await tools.call(spec.name, args)
+      const cooperating=spec.name==='peernode_cooperate'
+      const result = cooperating?await entry.cooperate(args,exec.signal):await tools.call(spec.name,args)
       checkStep()
       await entry.refreshBinding(exec.signal)
       checkStep()
+      if(cooperating)return result
       const teams = !entry.allowed('peernode_team')
         ? { native: [], local: [], pending: 0, grantsExecution: false }
         : spec.name === 'peernode_self' ? result.teams : result
@@ -189,7 +192,7 @@ export function createDshIdentityHost({ resolve, available, allowTeam, scopeOf }
         // Desktop can verify its on-disk binding on a bounded, asynchronous
         // read before the first step. Advertise only these static schemas
         // until then. Never promote an already constructed tool instance.
-        const openTools = () => createSelfTools({ core: view, sid, current, registeredNames: occupied,
+        const openTools = () => createSelfTools({ core: view, sid, current, participation:source.participation,registeredNames: occupied,
           available: name => enabled(name, agent) })
         check(!source.deferPin || typeof source.refresh === 'function', 'MISSING_IDENTITY_PREPARATION')
         let instance = source.deferPin ? null : openTools()
@@ -222,7 +225,8 @@ export function createDshIdentityHost({ resolve, available, allowTeam, scopeOf }
           entry.mode = nativeStatus()
           entry.rendered = (source.provisional ? 'DSH 本人只读视图 v2。' : '') +
             'DSH 本轮原生队籍状态为 ' + entry.mode +
-            '，仅 verified 可确认成员，其余状态不推测队籍。\n' + tools.prompt()
+            '，仅 verified 可确认成员，其余状态不推测队籍。\n' + tools.prompt() +
+            (entry.allowed('peernode_cooperate')?'\n协作时先用原生 list_agents 和 team_task_list 核实队伍与任务。本人选择可领取任务，在原生任务板按当前版本 claim、完成后 complete。独立负责人复核实际成果后才可用 peernode_cooperate 的 review。缺少团队时可发起本机邀请，成员各自决定。':'')
         }
         entry.prompt = () => {
           if (!entry.rendered || !entry.allowed('peernode_self') ||
@@ -294,7 +298,22 @@ export function createDshIdentityHost({ resolve, available, allowTeam, scopeOf }
             throw error
           }
         }
-        for (const spec of tools.definitions) {
+        const specs=tools.definitions
+        if(source.cooperate&&!occupied.includes('peernode_cooperate')&&enabled('peernode_cooperate',agent)){
+          specs.push(cooperationSpec({review:true}))
+          entry.cooperate=async(args,signal)=>{
+            check(entry.allowed('peernode_team')&&entry.allowed('peernode_self')&&
+              entry.allowed('peernode_cooperate')&&instance,'PARTICIPATION_NOT_AVAILABLE')
+            const identity=core.resolveSelf(current())
+            check(identity.bindingStatus==='bound','WAIT_FOR_REGISTRATION')
+            const status=nativeStatus()
+            if(['invite','review'].includes(args?.action))check(status!=='pending','TEAM_PENDING')
+            if(args?.action==='review')check(status==='verified'&&entry.root===agent,'TEAM_LEAD_REQUIRED')
+            return source.cooperate({args,team:view.teams(sid).native,expected:identity.peerRef,
+              signal:signal?AbortSignal.any([entry.stop.signal,signal]):entry.stop.signal})
+          }
+        }
+        for (const spec of specs) {
           const tool = asDshTool(spec, agent, entry, tools, nativeStatus)
           entry.defs.set(tool.name, tool)
           // Newer SDK exposes conditional registration instead of include.

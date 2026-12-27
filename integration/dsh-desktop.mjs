@@ -2,25 +2,47 @@
 // during Desktop registration, dispatch, or system prompt assembly.
 import {execFile} from 'node:child_process'
 import {homedir} from 'node:os'
-import {isAbsolute,normalize,parse,join} from 'node:path'
+import {isAbsolute,normalize,parse,join,dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 import {openSessionBots,sessionBotId} from './peernode-local/session-bots/core.mjs'
 import {createDshIdentityPlugin} from './dsh-identity-host.mjs'
-import {filesFor} from './dsh-desktop-read.mjs'
+import {filesFor,nativeFamily} from './dsh-desktop-read.mjs'
+import {attachDshTaskObserver} from './dsh-task-observer.mjs'
 
 const check=(ok,code='DSH_IDENTITY_UNAVAILABLE')=>{if(!ok)throw Error(code)}
 const reader=fileURLToPath(new URL('./dsh-desktop-read.mjs',import.meta.url))
 const kit=fileURLToPath(new URL('../',import.meta.url))
+const writer=join(kit,'integration/dsh-participate.mjs')
 const readModules=[reader,join(kit,'integration/peernode-local/session-bots/core.mjs'),
+  join(kit,'integration/dsh-creation.mjs'),join(kit,'integration/dsh-task-proof.mjs'),
   ...['session-bots','bot-context','bot-collaboration','bot-tools','bot-self','role-evidence','role-mailbox',
-    'order-wire','store','fs-security'].map(name=>join(kit,'packages/peer-node/lib',name+'.mjs'))]
+    'order-wire','store','fs-security','native-tasks','participation'].map(name=>join(kit,'packages/peer-node/lib',name+'.mjs'))]
 
 // No inherited provider or shell environment, no shell, no managed daemon.
 // Stop only this read if the current native scope exits or the budget elapses.
 export function readSnapshot(request,signal,{run=execFile,budget=2400}={}){
+  return executeIsolated(request,signal,run,budget,false)
+}
+
+function writeObservation(request,signal){
+  return executeIsolated(request,signal,execFile,4000,true)
+}
+
+function executeIsolated(request,signal,run,budget,record){
   signal?.throwIfAborted()
-  const access=[...readModules,...Object.values(filesFor(request.project))].map(file=>'--allow-fs-read='+file)
+  const files=filesFor(request.project)
+  // Electron's Node 24 may lose the directory grant if a child file was
+  // previously granted. Never register both paths in the same process.
+  const dir=dirname(files.participation)
+  // The core checks the journal's containing directory before opening it.
+  // Both paths can inspect this one private folder. Only the writer can
+  // commit here. The native, index, relay and profile files stay read-only.
+  const access=[...readModules,...Object.values(files).filter(f=>f!==files.participation),dir]
+    .map(file=>'--allow-fs-read='+file)
+  if(record){
+    access.push('--allow-fs-read='+writer,'--allow-fs-write='+dir)
+  }
   const env={ELECTRON_RUN_AS_NODE:'1',HOME:homedir()}
   return new Promise((resolve,reject)=>{
     let settled=false,child,timer
@@ -38,10 +60,14 @@ export function readSnapshot(request,signal,{run=execFile,budget=2400}={}){
       // interrupted immediately. Never await process exit on the UI path.
       try{if(child&&child.exitCode==null)child.kill('SIGKILL')}catch{}
     }
-    child=run(process.execPath,['--permission',...access,reader],
+    child=run(process.execPath,['--permission',...access,record?writer:reader],
       {env,cwd:kit,timeout:budget,killSignal:'SIGKILL',maxBuffer:1024*1024},
-      (err,out)=>{
+      (err,out,stderr)=>{
         if(settled)return
+        if(err&&record&&/^ERR_ACCESS_DENIED$/m.test(stderr??'')&&done()){
+          reject(Error('DSH_PARTICIPATION_ACCESS_DENIED'))
+          return
+        }
         if(err)return fail()
         try{const data=JSON.parse(out);if(done())resolve(data)}catch{fail()}
       })
@@ -86,7 +112,7 @@ export function desktopSource({project,serverDigest,workspace,sessionId,parentSe
   let revoked=false,pin=null,sample={...source,bindings:[],projection:'pending'},queue=Promise.resolve()
   const native=new Map()
   const valid=()=>!revoked
-  let initialRelay=null
+  let initialRelay=null,participation=null
   const refreshOnce=async (signal,stage)=>{
     signal?.throwIfAborted()
     check(valid())
@@ -97,7 +123,10 @@ export function desktopSource({project,serverDigest,workspace,sessionId,parentSe
     const snapshot=pin===null&&!preview?await initialSnapshot(request,read,signal,pause):await read(request,signal)
     signal?.throwIfAborted()
     check(valid()&&snapshot?.sid===sid)
-    const {members,profile,serverId,pending}=snapshot
+    const {profile,serverId,pending}=snapshot
+    // A visibility opt-in may add independent peers to a cooperation list.
+    // They must never enter or invalidate the caller's native family.
+    const members=nativeFamily(snapshot.members,sessionId,parentSessionId)
     check(!!serverId&&(!initialRelay||initialRelay===serverId),'DSH_RELAY_CHANGED')
     initialRelay=serverId
     const mine=members.filter(row=>row.id===sessionId)
@@ -132,11 +161,15 @@ export function desktopSource({project,serverDigest,workspace,sessionId,parentSe
     // Never retain old members or a stale native edge in a projection.
     for(const key of native.keys())check(incoming.has(key),'DSH_MEMBER_CHANGED')
     for(const [key,row] of incoming)native.set(key,row)
+    for(const m of members)if(m.proof&&native.has(sessionBotId({...source,sessionId:m.parent})))
+      core.observeNativeCreation(sessionBotId({...source,sessionId:m.id}),m.proof)
+    participation=snapshot.participation??null
     sample={...source,bindings:address?[native.get(sid)]:[],serverId,roleRevision:profile?.revision??null,
       projection:pending||!address?'pending':'native-snapshot'}
     return true
   }
   return {core,sid,deferPin:true,valid,provisional:()=>pin===null,
+    participation(){check(valid());return participation},
     current(){check(valid());return sample},
     refresh({signal,stage}={}){queue=queue.then(()=>refreshOnce(signal,stage));return queue},
     live(){check(valid());return {native,serverId:sample.serverId}},
@@ -145,21 +178,56 @@ export function desktopSource({project,serverDigest,workspace,sessionId,parentSe
 
 export const name='peernode-dsh-identity'
 export const inject=['agents','sessions','tools','systemPrompt']
-export function apply(ctx,{workspaces,serverDigest}={}){
+export function apply(ctx,{workspaces,serverDigest,participation=false}={}){
   check(Array.isArray(workspaces)&&workspaces.length>0&&workspaces.length<=2&&
     workspaces.every(p=>typeof p==='string'&&isAbsolute(p)&&normalize(p)===p&&p!==parse(p).root&&!p.includes('*'))&&
     /^[a-f0-9]{64}$/.test(serverDigest),'INVALID_SELF_CONFIG')
   const allowed=new Set(workspaces),project=workspaces[0]
   const eligible=agent=>!!agent&&allowed.has(agent.session?.header?.cwd)&&agent.session.id===agent.id&&
     ctx.agents.get(agent.id)===agent&&ctx.sessions.get(agent.id)===agent.session
+  const ref=agent=>({project,serverDigest,workspace:agent.session.header.cwd,sessionId:agent.id,
+    parentSessionId:agent.session.header.origin==='subagent'?agent.session.header.parentSession:null})
+  const service=name=>typeof ctx.get==='function'?ctx.get(name):ctx[name]
+  const enabled=participation===true
+  const lifetime=new AbortController()
+  const queue=new Map()
+  const pending=agent=>queue.get(agent.session.header.cwd)??Promise.resolve()
+  if(enabled){
+    const stop=attachDshTaskObserver(ctx,{eligible,record(receipt,agent){
+      if(!eligible(agent)||lifetime.signal.aborted)return
+      const key=receipt.workspace
+      const request={...ref(agent),receipt}
+      const next=pending(agent).then(()=>writeObservation(request,lifetime.signal))
+        .catch(()=>ctx.logger?.warn?.('PeerNode 未能核实本次原生任务回执。'))
+      queue.set(key,next)
+      return next
+    }})
+    ctx.effect(()=>()=>{lifetime.abort();stop();queue.clear()})
+  }
   return createDshIdentityPlugin({
     resolve(agent){
       if(!eligible(agent))return null
-      const header=agent.session.header
-      return desktopSource({project,serverDigest,workspace:header.cwd,sessionId:agent.id,
-        parentSessionId:header.origin==='subagent'?header.parentSession:null})
+      const source=desktopSource(ref(agent))
+      if(enabled)source.cooperate=async({args,team,expected,signal})=>{
+        await pending(agent)
+        signal.throwIfAborted()
+        check(eligible(agent)&&source.valid())
+        const lookup=()=>{
+          const tasks=service('agentTeams'),root=service('subagents')?.rootOf?.(agent)
+          check(root===agent&&tasks?.isEnabled?.(agent)===true,'TEAM_LEAD_REQUIRED')
+          const t=tasks.getTask(agent,args.taskId)
+          check(t&&t.status==='completed'&&t.revision===args.revision&&t.ownerId&&t.ownerId!==agent.id,'TASK_CHANGED')
+          return {id:t.id,revision:t.revision,rootId:agent.id,ownerId:t.ownerId,status:t.status}
+        }
+        const task=args?.action==='review'?lookup():null
+        const data=await writeObservation({...ref(agent),expected,team,task,args},signal)
+        check(eligible(agent)&&source.valid()&&(!task||lookup().ownerId===task.ownerId),'CALLER_OR_TASK_CHANGED')
+        return data
+      }
+      return source
     },
-    available:(tool,agent)=>eligible(agent)&&['peernode_self','peernode_team'].includes(tool),
+    available:(tool,agent)=>eligible(agent)&&(['peernode_self','peernode_team'].includes(tool)||
+      (enabled&&tool==='peernode_cooperate')),
     allowTeam:eligible,
   }).apply(ctx)
 }

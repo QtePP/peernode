@@ -53,7 +53,9 @@ test('existing identity is read-only, unique and scoped to an exact native handl
 test('issuer, creator and delegating party are independent; replays and conflicting receipts do not rewrite lineage', t=>{
   const {core,a,b,c}=actors(t)
   const before=core.lineage(b.binding.sid)
-  assert.equal(before.creatorSid,a.binding.sid)
+  assert.equal(before.nativeParentSid,a.binding.sid)
+  assert.equal(before.creatorSid,null)
+  assert.deepEqual(core.lineage(a.binding.sid).createdChildren,[])
   assert.equal(before.issuerPeerRef,signedBotId(serverId,alias(99)))
   const event={serverId,from:c.binding,to:b.binding,stage:'intake',taskId:'job1',
     message:letter(c.binding,b.binding,10,{orderRequest:true})}

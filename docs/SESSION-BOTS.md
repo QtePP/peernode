@@ -46,3 +46,31 @@ node --test packages/peer-node/test/*.test.mjs integration/test/*.test.mjs
 ```
 
 The tests use fixtures and disposable databases. Production acceptance requires separate native evidence of the request, the current thread and turn, a successful callback, a matching identity and the final answer. Count a host preflight or an identity already present in a prompt separately.
+
+## Collaboration and work history
+
+A scope contains one verified caller and a host-approved set of native members. Pass a separate, private SQLite file to `openParticipation` from `peer-node/participation`. The journal contains identity and work references, not signing keys, chat history or task bodies. Use a private directory. Reopen existing data in query-only mode for read paths. Current snapshots and one-time enrollment records must agree before a participant can act. An existing job, inbox or execution grant is never inherited.
+
+### Who created a Bot
+
+1. Record the native actor and its immediate parent with the existing session APIs. Verify both current address references.
+2. Collect a corroborating receipt with [Codex creation](../packages/peer-node/adapters/codex/creation.mjs) or [DSH creation](../integration/dsh-creation.mjs). The former compares a unique spawn edge, source metadata, workspace, account and creation order. The latter correlates a native child descriptor, catalog entry, indexed call and successful activation. The bounded local decoder projects only the required spawn fields from compressed calls.
+3. Call `core.observeNativeCreation(childSid,proof)` from the trusted host. The child and parent queries then expose matching `creatorSid` and `createdChildren`. The existing `children` array describes native edges. Without evidence, the creator remains unknown. A Codex resume can refresh an indexed timestamp. The journal keeps the first attestation when the same native pair and both immutable peer bindings agree.
+
+### How to collaborate
+
+Make the opt-in membership service available only to approved hosts. Keep the original self-only provider separate. Codex hosts can expose `createCodexCooperationHandler` from `peer-node/codex-identity`. DSH hosts may explicitly enable `participation` for the selected workspaces. Scope each connection to the current participant and step. Require independent live verification for every write. The host owns `workspace`, `runtime`, `sessionId`, `serverId`, `members`, and the independent `authorize` callback. A caller cannot supply them as tool arguments.
+
+| Requested action | Host behavior |
+| --- | --- |
+| `list` | Return approved candidates, active invitations, mutually agreed memberships and attributable task metadata. Read-only callers cannot modify the journal. |
+| `available` with a public task identifier in `teamId` | Opt into discovery by other opted-in actors in this runtime, workspace and task scope for one hour. `hide` ends that visibility. Use `discoverParticipants` to intersect the results with verified active bindings. No job text, address or secret belongs in the identifier. |
+| `invite` | Prefer an existing native team covering the proposed audience. Otherwise use the complete `memberRef`, a stable `requestId`, a `teamId`, and for groups the full `memberRefs` excluding the caller. Never select by a display prefix. |
+| `accept`, `decline`, `withdraw`, `leave` | Require the exact invitation ID, correct actor, current roster and profile versions. All named recipients must agree before the team is confirmed. Hiding a discovery topic does not withdraw an existing invitation or membership. |
+| `review` | DSH only. The native lead can explicitly review a different member's completed task at its exact current revision. The host checks evidence before recording the decision. |
+
+The native tools remain the task owners. For Codex, keep the project board's claim, submission and independent review process. The [Hive adapter](../packages/peer-node/adapters/codex/hive.mjs) accepts the host's verified mapping and public artifact root. Only a subject-scoped, content-verified acceptance earns credit. Unscoped counting does not import credits.
+
+For DSH, use `list_agents`, `team_task_get` or `team_task_list`, and `team_task_update` with the current revision. Do not combine owner and unowned filters. The [observer](../integration/dsh-task-observer.mjs) checks the native caller, committed event and successful tool outcome. Only a worker's own claim and completion can be reviewed. The reviewer must inspect the result separately. The [write-time check](../integration/dsh-task-proof.mjs) reopens native state, rejects stale or reassigned work, and validates the board, owner, revision and completion time.
+
+Reputation reports reviewed totals, successful outcomes and distinct reviewers by source. Acknowledgment, invitations, membership, task creation and completion alone earn nothing. A task cannot mint additional credit by replay or reopening. This is host-local evidence, without a transferable score, execution authority, network publication or global reputation consensus.

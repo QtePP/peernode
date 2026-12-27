@@ -97,8 +97,26 @@ function fixture(t) {
     t.after(()=>source.dispose())
     return source
   }
-  return {request,sid,paths,read,refuse,update,fingerprints,open}
+  return {request,sid,paths,read,refuse,update,fingerprints,open,home}
 }
+
+storageTest('scoped writer opens only the participation journal and verifies the native caller',t=>{
+  const f=fixture(t),before=f.fingerprints()
+  const dir=join(f.request.project,'peernode-local/.state/participation')
+  mkdirSync(dir,{recursive:true,mode:0o700})
+  const writer=join(kit,'integration/dsh-participate.mjs')
+  const args=['--permission','--allow-fs-read='+kit,...Object.values(f.paths).map(p=>'--allow-fs-read='+p),
+    '--allow-fs-read='+dir,'--allow-fs-write='+dir,writer]
+  const invoke=expected=>spawnSync(process.execPath,args,{cwd:kit,env:{HOME:f.home,ELECTRON_RUN_AS_NODE:'1'},
+    input:JSON.stringify({...f.request,args:{action:'list'},expected}),encoding:'utf8',timeout:4000})
+  const response=invoke(signedBotId('fixture-relay',address('c')))
+  assert.equal(response.status,0,response.stderr)
+  const list=JSON.parse(response.stdout)
+  assert.equal(list.candidates.length,3)
+  assert.equal(list.grantsExecution,false)
+  assert.equal(invoke('x'.repeat(64)).status,1)
+  assert.deepEqual(f.fingerprints(),before)
+})
 
 storageTest('reads only the native family with validated addresses and the exact role, without writes',async t=>{
   const f=fixture(t), before=f.fingerprints()
@@ -107,7 +125,7 @@ storageTest('reads only the native family with validated addresses and the exact
   assert.equal(data.pending,false)
   assert.deepEqual(data.profile,{role:'fixture-role',revision:7})
   assert.deepEqual(data.members.sort((a,b)=>a.id.localeCompare(b.id)),[
-    {id:'child',parent:'root',address:address('c')},
+    {id:'child',parent:'root',address:address('c'),roleRevision:7},
     {id:'leaf',parent:'child',address:address('l')},
     {id:'root',parent:null,address:address('r')},
     {id:'sibling',parent:'root',address:address('s')},

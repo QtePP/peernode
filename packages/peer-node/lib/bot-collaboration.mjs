@@ -54,12 +54,47 @@ export function installRelationships(db) {
     PRAGMA user_version=5;`)
 }
 
+export function installNativeBirths(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_native_births (
+    child TEXT PRIMARY KEY REFERENCES bots(sid), creator TEXT NOT NULL REFERENCES bots(sid),
+    childRef TEXT NOT NULL, creatorRef TEXT NOT NULL, source TEXT NOT NULL,
+    evidenceRef TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, CHECK(child <> creator)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS native_birth_creator ON bot_native_births(creator,created);
+  CREATE INDEX IF NOT EXISTS bot_parent ON bots(parentSid);
+  PRAGMA user_version=6;`)
+}
+
 export function collaboration({ db, own, clock }) {
   const find = sid => db.prepare('SELECT sid,parentSid,revision,runtime,peerRef,role FROM bots WHERE sid=?').get(sid)
+  // Only a trusted native adapter can submit a proof. A display name, an
+  // invitation, or a parent id on its own never produces a birth receipt.
+  function observeNativeCreation(childSid, proof) {
+    exact(proof,['runtime','workspace','sessionId','parentSessionId','created','evidenceRef','source'])
+    const {runtime,workspace,sessionId,parentSessionId,created,evidenceRef,source}=proof
+    check((runtime==='dsh'&&source==='dsh.subagent'||runtime==='codex'&&source==='codex.spawn')&&
+      ref(evidenceRef)&&Number.isSafeInteger(created)&&created>0&&created<=clock()+30000,'无效的原生创建记录')
+    return atomic(db,()=>{
+      const child=own(childSid),parent=own(child.parentSid)
+      check(child.sid!==parent.sid&&child.runtime===runtime&&parent.runtime===runtime&&
+        child.sessionId===sessionId&&parent.sessionId===parentSessionId&&
+        child.workspace===workspace&&parent.workspace===workspace&&child.peerRef&&parent.peerRef&&
+        child.peerRef!==parent.peerRef,'创建双方的原生关系或签名引用不匹配',409)
+      const fields=[child.sid,parent.sid,child.peerRef,parent.peerRef,source,evidenceRef,created]
+      const result=db.prepare('INSERT OR IGNORE INTO bot_native_births VALUES (?,?,?,?,?,?,?)').run(...fields)
+      if(!result.changes)check(db.prepare(`SELECT 1 FROM bot_native_births WHERE child=? AND creator=?
+        AND childRef=? AND creatorRef=? AND source=? AND evidenceRef=? AND created=?`).get(...fields),
+        '原生创建凭证冲突',409)
+      return {childSid,creatorSid:parent.sid,source,duplicate:!result.changes,grantsExecution:false}
+    })
+  }
   function lineage(sid) {
     const me = own(sid)
     const birth = db.prepare('SELECT sid,requestId,at FROM bot_creations WHERE childSid=?').get(sid)
     check(!birth || birth.sid === me.parentSid, '创建记录和原生父关系不一致', 409)
+    const verified=db.prepare('SELECT * FROM bot_native_births WHERE child=?').get(sid)
+    check(!verified || (me.parentSid===verified.creator && me.peerRef===verified.childRef &&
+      find(verified.creator)?.peerRef===verified.creatorRef),'创建凭证与现有绑定不一致',409)
     const ancestors = []
     let parent = me.parentSid
     while (parent) {
@@ -67,11 +102,17 @@ export function collaboration({ db, own, clock }) {
       ancestors.push({ sid: parent, resolved: !!row })
       parent = row?.parentSid
     }
-    const children = db.prepare('SELECT sid FROM bots WHERE parentSid=? ORDER BY created,sid').all(sid)
-    return { sid, creatorSid: me.parentSid, issuerPeerRef: me.issuerPeerRef, created: me.created,
-      origin: birth ? 'verified-creation' : me.parentSid ? 'native-parent' : 'unknown',
-      creationRef: birth ? hash([birth.sid,birth.requestId,birth.at]) : null,
-      ancestors, children: children.map(r => r.sid) }
+    const children = db.prepare(`SELECT b.sid,
+      EXISTS (SELECT 1 FROM bot_creations c WHERE c.childSid=b.sid AND c.sid=b.parentSid) OR
+      EXISTS (SELECT 1 FROM bot_native_births n WHERE n.child=b.sid AND n.creator=b.parentSid AND
+        n.childRef=b.peerRef AND n.creatorRef=?) AS verified
+      FROM bots b WHERE b.parentSid=? ORDER BY b.created,b.sid`).all(me.peerRef,sid)
+    return { sid, nativeParentSid:me.parentSid, creatorSid:birth||verified?me.parentSid:null,
+      issuerPeerRef:me.issuerPeerRef, created:verified?.created??me.created,
+      origin: birth||verified ? 'verified-creation' : me.parentSid ? 'native-parent' : 'unknown',
+      creationSource:verified?.source??(birth?'host.request':null),
+      creationRef:verified?.evidenceRef??(birth?hash([birth.sid,birth.requestId,birth.at]):null),
+      ancestors, children:children.map(r=>r.sid), createdChildren:children.filter(r=>r.verified).map(r=>r.sid) }
   }
 
   // Record one direct order leg only. The previous-hop digest is a claim,
@@ -152,12 +193,12 @@ export function collaboration({ db, own, clock }) {
     })
   }
 
-  function rosterFor(memberSids) {
+  function rosterFor(memberSids, consentOnly=false) {
     check(Array.isArray(memberSids) && memberSids.length >= 2 && memberSids.length <= 64 &&
       memberSids.every(ref) && new Set(memberSids).size === memberSids.length, '团队需要唯一成员清单')
     return JSON.stringify([...memberSids].sort().map(sid => {
       const member = find(sid)
-      check(member?.peerRef && member.role, '成员需要独立身份和已分派角色', 409)
+      check(member?.peerRef && (consentOnly||member.role), '成员需要独立身份和已分派角色', 409)
       return { sid, revision:member.revision, peerRef:member.peerRef }
     }))
   }
@@ -204,7 +245,7 @@ export function collaboration({ db, own, clock }) {
     for (const {teamId, lead, status, current, memberSids} of offers) {
       const key = JSON.stringify([teamId,lead])
       if (!current || status !== 'joined' || local.has(key)) continue
-      const roster = rosterFor(memberSids)
+      const roster = rosterFor(memberSids,true)
       const joined = db.prepare(`SELECT count(*) n FROM bot_invites WHERE teamId=? AND lead=?
         AND status='joined' AND roster=?`).get(teamId,lead,roster).n
       if (joined === memberSids.length-1) local.set(key,{teamId, lead, members:memberSids})
@@ -214,19 +255,19 @@ export function collaboration({ db, own, clock }) {
 
   // Local mutual consent only. Recheck both current versions, including when
   // responding after a restart. Native team writes belong to the native host.
-  function teamAction(sid, revision, input, approvedRoster) {
+  function teamAction(sid, revision, input, approvedRoster, consentOnly=false) {
     const { action, invitationId } = input
     return atomic(db, () => {
       const me = own(sid)
-      check(me.peerRef && me.role && me.revision === revision, '团队操作身份已变化', 409)
+      check(me.peerRef && (consentOnly||me.role) && me.revision === revision, '团队操作身份已变化', 409)
       if (action === 'invite') {
         exact(input, ['action','memberSid','memberSids','teamId','requestId'])
         const { memberSid, teamId, requestId } = input
         check(identifier(teamId) && identifier(requestId) && ref(memberSid) && sid !== memberSid, '邀请目标无效')
         const other = find(memberSid)
-        check(other?.peerRef && other.role, '未核实被邀请人')
+        check(other?.peerRef && (consentOnly||other.role), '未核实被邀请人')
         const intended = input.memberSids ?? [sid,memberSid]
-        const roster = rosterFor(intended)
+        const roster = rosterFor(intended,consentOnly)
         check(approvedRoster === hash(roster), '批准后成员版本已变化', 409)
         check(intended.includes(sid) && intended.includes(memberSid), '邀请与清单不一致')
         const id = hash([sid, requestId])
@@ -290,7 +331,7 @@ export function collaboration({ db, own, clock }) {
     const lessons = db.prepare(`SELECT count(*) approved FROM bot_notes WHERE sid=? AND reuse=1`).get(sid).approved
     return { sid, evidence, reviewedLessons: lessons, status: evidence.length ? 'reviewed' : 'unrated' }
   }
-  const rosterPin = members => hash(rosterFor(members))
-  return { lineage, recordDelegation, delegations, verifyIntake, observeTeam, teams, confirmedTeam, teamAction, rosterPin,
+  const rosterPin = (members, consentOnly=false) => hash(rosterFor(members,consentOnly))
+  return { lineage, observeNativeCreation, recordDelegation, delegations, verifyIntake, observeTeam, teams, confirmedTeam, teamAction, rosterPin,
     observeOutcome, reputation }
 }

@@ -19,16 +19,21 @@ const label = s => typeof s === 'string' && /^[\p{L}\p{N} ._、·，（）()-]{1
 export function renderSelfContext(snapshot) {
   const {sid,runtime,role,revision,bindingStatus,lineage:l,teams:t,reputation:r} = snapshot
   const facts = {runtime,sidPrefix:short(sid),bindingStatus,role:label(role),roleRevision:snapshot.roleRevision,viewRevision:revision,
-    nativeParent:short(l.nativeParentSid),creator:short(l.creatorSid),origin:l.origin,parentStatus:l.parentStatus,
+    nativeParent:short(l.nativeParentSid),creator:short(l.creatorSid),origin:l.origin,
+    creationSource:l.creationSource,parentStatus:l.parentStatus,
     directChildren:snapshot.projection==='pending'?null:l.children.length,childPrefixes:l.children.slice(0,6).map(short),
+    createdChildren:snapshot.projection==='pending'?null:l.createdChildren.length,
+    createdChildPrefixes:l.createdChildren.slice(0,6).map(short),
     projection:snapshot.projection,nativeTeams:!t.visible||['pending','unavailable'].includes(snapshot.projection)?null:t.native.length,
     confirmedTeams:t.localLoaded?t.local.length:null,pendingInvitations:t.localLoaded?t.pending:null,
-    teamRoles:t.native.slice(0,6).map(e=>[e.source,e.role]),rating:r.status,
+    teamRoles:t.native.slice(0,6).map(e=>[e.source,e.role]),
+    teams:t.visible?[...t.native.map(e=>[short(e.teamId),e.role,e.size]),
+      ...t.local.map(e=>[e.teamId,e.role,e.size])].slice(0,10):null,rating:r.status,
     reviewed:r.evidence.map(e=>[e.source,e.passed,e.total]),grantsExecution:false}
   return 'PeerNode 本人只读快照。编号仅显示前12位。只陈述可核实的记录，未知保持 null。原生父级、登记人、队长与已证实创建者分别核对。数量仅限当前可见范围。本资料不授予执行权。\n'+JSON.stringify(facts)
 }
 
-export function createSelfTools({core,sid,current,available,registeredNames=[]}) {
+export function createSelfTools({core,sid,current,available,registeredNames=[],participation}) {
   check(typeof current==='function' && typeof core?.resolveSelf==='function','缺少本人宿主',403)
   const initial=core.resolveSelf(current())
   check(sid===initial.sid,'本人身份不符',403)
@@ -51,21 +56,45 @@ export function createSelfTools({core,sid,current,available,registeredNames=[]})
     const identity=verify()
     const canReadTeam=definitions().some(d=>d.name==='peernode_team')
     const l=core.lineage(sid), t=canReadTeam ? core.teams(sid) : {native:[],local:[],offers:[]}
+    const extra=identity.peerRef?participation?.():null
+    if(extra)check(extra.subjectSid===sid&&extra.subjectPeer===identity.peerRef&&
+      extra.sidPrefix===short(sid)&&extra.grantsExecution===false,'本人协作资料不匹配',409)
     const teams={native:t.native.map(({source,teamId,role,members,observed})=>({
       source,teamId,role,size:members.length,observed})),
-      local:t.local.map(({teamId,lead,members})=>({teamId,lead,size:members.length})),
+      local:t.local.map(({teamId,lead,members})=>({teamId,lead,role:lead===sid?'lead':'member',size:members.length})),
       pending:t.offers.filter(e=>e.member===sid&&e.current&&e.status==='invited').length,
       visible:canReadTeam,localLoaded:canReadTeam&&identity.projection==='core',grantsExecution:false}
-    const lineage={origin:l.origin,nativeParentSid:l.creatorSid,
-      creatorSid:l.origin==='verified-creation'?l.creatorSid:null,
-      parentStatus:identity.pendingParent?'pending':core.get(sid).parentStatus,children:l.children}
+    if(extra&&canReadTeam){
+      teams.localLoaded=true
+      teams.local=extra.local
+      teams.pending=extra.invitations.filter(i=>i.mine&&i.status==='invited').length
+    }
+    const lineage={origin:l.origin,nativeParentSid:l.nativeParentSid,
+      creatorSid:l.origin==='verified-creation'?l.creatorSid:null,creationSource:l.creationSource,
+      parentStatus:identity.pendingParent?'pending':core.get(sid).parentStatus,children:l.children,
+      createdChildren:l.createdChildren??[]}
+    if(extra){
+      check(!extra.storedCreator||(!lineage.nativeParentSid||extra.storedCreator===lineage.nativeParentSid)&&
+        (!lineage.creatorSid||extra.storedCreator===lineage.creatorSid),'创建者记录冲突',409)
+      if(extra.storedCreator&&!lineage.creatorSid){
+        lineage.creatorSid=extra.storedCreator;lineage.creationSource=extra.storedSource
+        lineage.origin='verified-creation'
+      }
+      lineage.createdChildren=[...new Set([...lineage.createdChildren,...extra.createdChildren])]
+    }
     const history=core.reputation(sid)
     const reputation=identity.projection==='core'?history:{
       ...history,reviewedLessons:null,coverage:identity.projection==='project-snapshot'?'project-only':'not-loaded',
       status:identity.projection==='project-snapshot'?history.status:'unknown',
     }
+    if(extra&&identity.runtime==='dsh'){
+      reputation.evidence=extra.evidence.filter(e=>e.source==='dsh')
+      reputation.coverage='native-team-reviews'
+      reputation.status=reputation.evidence.length?'reviewed':'unrated'
+    }
     verify()
-    return {...identity,lineage,teams,reputation}
+    return {...identity,lineage,teams,reputation,
+      ...(extra&&canReadTeam?{tasks:extra.tasks}:{} )}
   }
   return Object.freeze({
     get names(){return definitions().map(d=>d.name)},

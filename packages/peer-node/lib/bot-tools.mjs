@@ -56,6 +56,22 @@ export function attachToolHost(core, hooks) {
   return core
 }
 
+// Consent to a local roster is independent of a job or command grant.
+// This is a host boundary, not a model-selectable identity or callback.
+export function decideMembership({core,sid,input,authorize}) {
+  const host=hosts.get(core)
+  check(host&&typeof authorize==='function','缺少队籍宿主',403)
+  const user=core.restore(sid)
+  const offer=input.action==='invite'?null:core.teams(sid).offers.find(i=>i.id===input.invitationId&&i.current)
+  const roster=input.action==='invite'?(input.memberSids??[sid,input.memberSid]):offer?.memberSids
+  check(Array.isArray(roster)&&roster.includes(sid),'无法核实成员清单',409)
+  const members=Object.freeze([...roster])
+  const accepted=host.rosterPin(members,true)
+  const request=Object.freeze({...input,...(input.memberSids?{memberSids:members}:{})})
+  check(authorize(Object.freeze({sid,members,request,rosterPin:accepted}))===true,'未授权本次队籍操作',403)
+  return {...host.teamAction(sid,user.revision,request,accepted,true),grantsChannel:false,grantsExecution:false}
+}
+
 export function createBotTools({ core, sid, revision, serverId, address, taskId, templates,
   mailbox, authorize, createChild, resolveChild, nativeTeam, available, registeredNames = [], coreToolOwnership = 'core' }) {
   const host = hosts.get(core)

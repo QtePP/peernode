@@ -169,7 +169,8 @@ test('Desktop Team uses only live continuable roster; disabled mode hides old pr
   assert.deepEqual((await query()).native,[])
   assert.equal((await h.refresh(f.target)).status,'disabled')
   assert.deepEqual((await query()).native,[])
-  assert.equal(f.core.lineage(f.records.get(f.target).sid).creatorSid,f.records.get(f.root).sid)
+  assert.equal(f.core.lineage(f.records.get(f.target).sid).nativeParentSid,f.records.get(f.root).sid)
+  assert.equal(f.core.lineage(f.records.get(f.target).sid).creatorSid,null)
 })
 
 test('experimental roster ignores provisioning; availability rechecked after awaiting a tool',async t=>{
