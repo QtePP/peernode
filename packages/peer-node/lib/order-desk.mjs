@@ -353,6 +353,7 @@ export function openOrderDesk({
   }
 
   return Object.freeze({
+    binding: Object.freeze({ serverId:server, address:expert }),
     intake,
     recoverAcks,
     collect,

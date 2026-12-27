@@ -41,6 +41,24 @@ async function setup(t) {
 
 const checkpoint = { summary: '甲的专属记录', next: '复核第二帧' }
 
+test('addressed receipts and both order namespaces never start a generic model turn', async t => {
+  const { a, bot } = await setup(t)
+  const traffic = [
+    ['pee1-receipt-1', 'receipt'], ['pee1-triage-receipt-1', 'receipt'], ['ddm-receipt-1', 'receipt'],
+    ['pn32-order-1', 'orderRequest'], ['pn32-result-1', 'orderResponse'],
+    ['bn32-order-2', 'orderRequest'], ['bn32-result-2', 'orderResponse'],
+  ]
+  for (const [requestId, field] of traffic) {
+    const { message } = await a.send({ mode: 'private', to: [bot.id], requestId, text: 'fixture' })
+    assert.equal(message[field], true)
+    assert.equal(message.requestId, undefined)
+  }
+  assert.equal((await bot.session()).pending, 0)
+  assert.equal((await bot.wake()).status, 'sleeping')
+  const inbox = await bot.call({ op: 'inbox' })
+  assert.equal(inbox.messages.length, traffic.length)
+})
+
 test('only a single, unhandled private delivery wakes a session, including a two-person channel', async t => {
   const { a, bot, b } = await setup(t)
   const { channel } = await a.call({ op: 'group', name: '共同复核', members: [bot.id, b.id] })

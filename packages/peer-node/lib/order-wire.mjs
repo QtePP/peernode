@@ -11,6 +11,7 @@ export function directLetter(message, id, allowed) {
     message.from !== id &&
     allowed.has(message.from) &&
     message.orderRequest === true &&
+    !message.receipt && !message.transfer &&
     !message.bridged &&
     !message.orderResponse &&
     !!message.sealed

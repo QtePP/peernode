@@ -12,7 +12,9 @@
     "./host": "./lib/http.mjs",
     "./quota": "./lib/pool.mjs",
     "./orders": "./lib/order-desk.mjs",
-    "./order-runtime": "./lib/order-runtime.mjs"
+    "./order-runtime": "./lib/order-runtime.mjs",
+    "./session-bots": "./lib/session-bots.mjs",
+    "./codex-identity": "./adapters/codex/identity.mjs"
   },
   "engines": {"node": ">=24"},
   "scripts": {
