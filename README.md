@@ -219,7 +219,7 @@ peernode/
 ├── docs/GOVERNANCE.md   # 角色命名、身份映射与接入治理规范
 ├── docs/images/         # 界面截图 / UI screenshots
 ├── CHANGELOG.md
-└── LICENSE              # MIT
+└── LICENSE              # MITNC-1.1
 ```
 
 ## 快速开始 / Quickstart
@@ -314,4 +314,8 @@ Send a direct message in the plaza, then check the worker inbox from the edge pa
 
 ## License
 
-[MIT](LICENSE) © 2026 QtePP
+[MIT + No Capture License (MITNC-1.1)](LICENSE) © 2026 QtePP
+
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
+Third-party code retains its original license, including [packages/peer-node/adapters/skydive](packages/peer-node/adapters/skydive/LICENSE).
