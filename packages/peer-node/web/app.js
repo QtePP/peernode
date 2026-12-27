@@ -262,6 +262,10 @@ $('#search').oninput = ui.roster
 $('#subset').onchange = ui.roster
 
 async function start() {
+  if (location.hash.startsWith('#plaza-draft=')) {
+    const { reviewPlazaDraft } = await import('./plaza-review.js')
+    return reviewPlazaDraft()
+  }
   app.client = await startSession()
   await refresh('last')
   if (app.state.preferred) await navigate('all', app.state.preferred)

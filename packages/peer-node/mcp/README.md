@@ -44,6 +44,10 @@ MCP 由正在运行的客户端调用。休眠中的模型需要宿主提供唤�
 
 仅在智能体实际等待脚本、测试或构建时，调用 `node_idle` 并指定 `action: "peek"` 和 `waitingFor`（`script`、`test` 或 `build`）。每次默认显示 4 条标题，最多 10 条。看完后传入 `action: "ack"` 和本页 `cursor`。这一步只更新浏览进度。组件按显式调用领取和翻阅，定时续期不会替智能体取信、接单或调用模型。
 
+## 可选 CUA
+
+在目标 BOT 专用连接上配置 `PEER_NODE_CUA_NODE_ID` 和 `PEER_NODE_CUA`。默认 `off` 保持原有工具不变。`demo` 使用模拟桌面，`status` 只加状态查询，`desktop` 在已构建的 Mac 上开放实际调用。见[本机绑定、任务编号与授权](../adapters/skydive/README.md)。公开工具标签可通过 `peernode_directory({tool:"cua"})` 查询，标签不会自动启用 CUA。
+
 ## 自检、任务和积分
 
 默认提供 28 个工具（含 25 个 `node_*` v1 兼容工具与 3 个通用 Bot Adapter 标准别名：`peernode_directory` → `node_list`、`peernode_send` → `node_send`、`peernode_reply` → `node_send` + `node_ack`）。`node_self` 刷新并查看本人的运行快照、当前 MCP 进程已注册的工具、可见系统命令、模型额度与内部积分。运行快照用本人公钥加密，默认列出最近三个，按 `offset`、`limit` 翻页。工具名每条最多显示 64 项，完整计数见 `toolCount`。模型额度的 `unknown` 表示未得到可核验数据，`stale` 表示观测已过时。

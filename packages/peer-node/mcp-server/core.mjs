@@ -5,8 +5,10 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { connect } from '../web/client.js'
 import { findNode, loadManifest, loadNodeIdentity } from './manifest.mjs'
+import { isGrokBotPair, sanitizeSummary, mirrorIdFor, mirrorFileFor, readMirrors, appendMirror, MIRROR_SCHEMA } from './grok-mirror.mjs'
 
 export const PROTOCOL_VERSION = 'peernode.report/1'
+const MIRROR_PROTOCOL = 'observation/1'
 export const DIRECTIONS = ['human_to_bot', 'bot_to_human', 'roundtrip']
 export const VISIBILITIES = ['envelope', 'public', 'encrypted']
 
@@ -45,7 +47,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'peernode_report_turn',
     rest: '/v1/report-turn',
-    description: '统一上报一轮直接对话（人类↔Bot 或 Bot↔Bot，例如家人↔微信助手或任意助手↔人类）。核心边界原则：人类为真实世界（earth）运行时，系统不可越界观测；每个助手（全部微信助手、Grok Bot 与本机 Agent）只能如实上报自己边界内亲眼观测到的交互（默认 observerType="agent_observed"，由观测到的 Bot/Agent 节点签名落盘，绝不假托人类自报，除非明确由人类节点自身私钥签名）。签名写入 3889 中继并镜像到 3888 广场，返回可核验回执 receiptId / seq / plazaMessageId。turnId 幂等去重。',
+    description: '统一上报一轮直接对话（人类↔Bot 或 Bot↔Bot，例如家人↔微信助手或任意助手↔人类）。核心边界原则：人类为真实世界（earth）运行时，系统不可越界观测；每个助手（全部微信助手、Grok Bot 与本机 Agent）只能如实上报自己边界内亲眼观测到的交互（默认 observerType="agent_observed"，由观测到的 Bot/Agent 节点签名落盘，绝不假托人类自报，除非明确由人类节点自身私钥签名）。这是业务观察，不表示模型执行。默认定向写入 3889，仅在 3888 记录关联信息。仅明确 public 的上报公开原文。turnId 幂等去重。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -71,7 +73,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'peernode_send',
     rest: '/v1/send',
-    description: '以 from 节点身份发送一条标准 PeerNode 消息：签名写入 3889 中继，并同步到 3888 广场。',
+    description: '按已登记的唯一签名地址发送。默认 envelope，需完整收件人列表。定向信件仅将关联信息同步到 3888，不降级公开。公开广播必须显式设为 public 且不填 to。relay.ok 为真时不要重发。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -81,9 +83,12 @@ export const TOOL_DEFINITIONS = [
         channel: { type: 'string' },
         visibility: { type: 'string', enum: VISIBILITIES },
         subject: { type: 'string' },
-        requestId: { type: 'string', description: '幂等发送编号' },
+        requestId: { type: 'string', minLength:1, maxLength:80, description: '幂等发送编号' },
+        lookupOnly: { type:'boolean', description:'true 时仅用 from 和 requestId 查已保存的回执，不连接中继或重发' },
       },
-      required: ['from', 'text'],
+      required: ['from'],
+      if: { required:['lookupOnly'], properties:{lookupOnly:{const:true}} },
+      then: { required:['requestId'] }, else: { required:['text'] },
     },
   },
   {
@@ -105,10 +110,84 @@ async function readJsonFile(file, fallback) {
   try { return JSON.parse(await readFile(file, 'utf8')) } catch { return fallback }
 }
 async function writeJsonAtomic(file, value) {
-  await mkdir(dirname(file), { recursive: true })
-  const tmp = file + '.' + process.pid + '.tmp'
-  await writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 })
+  await mkdir(dirname(file), { recursive: true, mode:0o700 })
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  await writeFile(tmp, JSON.stringify(value, null, 2), { flag:'wx', mode:0o600, flush:true })
   await rename(tmp, file)
+}
+
+// Only the send/report paths require an exact signing identity. Display lookups
+// may be fuzzy, but addresses, recipients and the signer are never inferred.
+const address = value => typeof value === 'string' && /^n_[A-Za-z0-9_-]{43}$/.test(value)
+const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+const modeFor = visibility => visibility === 'encrypted' ? 'private' : visibility
+const visibilityOf = args => {
+  const v = args.visibility === undefined ? 'envelope' : args.visibility
+  if (!VISIBILITIES.includes(v)) throw new ToolError('visibility 必须是 ' + VISIBILITIES.join(' | '))
+  return v
+}
+
+class RouteError extends Error {}
+function requireRoute(ok, code) { if (!ok) throw new RouteError(code) }
+function failed(code, unknown = false) {
+  return { ok:false, code, protocol:PROTOCOL_VERSION,
+    error: unknown ? '中继结果待核对，请沿原编号查询，勿重新发送' : '签名投递失败，未同步广场',
+    relay:{ ok:false, code, status:unknown ? 'unknown' : 'rejected' },
+    plaza:{ ok:false, skipped:true } }
+}
+async function checkedDelivery(fn, lookupOnly = false) {
+  try { return await fn() } catch (err) {
+    if (err instanceof RouteError && lookupOnly) {
+      return { ok:false, code:err.message, protocol:PROTOCOL_VERSION, lookupOnly:true,
+        error:'未能核实原回执，投递状态未知。请核对原编号，勿重发。',
+        relay:{ok:null,status:'unknown'}, plaza:{ok:null,status:'unknown'} }
+    }
+    if (err instanceof RouteError) return failed(err.message)
+    throw err
+  }
+}
+
+function signedParty(manifest, ref) {
+  const name = typeof ref === 'string' ? ref.trim().replace(/^[@＠]/, '') : ''
+  requireRoute(name, 'MISSING_PARTY')
+  const matches = manifest.nodes.filter(node => address(name) ? node.peerId === name :
+    [node.slug,node.agentId,node.plazaId,node.name,node.wechatId].some(id =>
+      typeof id === 'string' && (address(id) ? id === name : id.toLowerCase() === name.toLowerCase())))
+  requireRoute(matches.length, 'PARTY_NOT_REGISTERED')
+  requireRoute(matches.length === 1, 'AMBIGUOUS_PARTY')
+  const [party] = matches
+  requireRoute(address(party.peerId), 'UNBOUND_PARTY')
+  requireRoute(manifest.nodes.filter(row => row.peerId === party.peerId).length === 1, 'AMBIGUOUS_ADDRESS')
+  return party
+}
+
+// A missing Plaza mapping cannot block a signed delivery, nor silently
+// project only a subset of the recipients. Never fall back to a display name.
+function plazaBinding(agents, manifest, node) {
+  const id = node.plazaId || node.slug
+  return typeof id === 'string' && id.trim() && Array.isArray(agents) &&
+    agents.filter(a => a?.id === id).length === 1 &&
+    manifest.nodes.filter(n => (n.plazaId || n.slug) === id).length === 1 ? id : null
+}
+
+async function readReceipts(file) {
+  try {
+    const data = JSON.parse(await readFile(file, 'utf8'))
+    requireRoute(data && typeof data === 'object' && !Array.isArray(data), 'RECEIPT_STORE_UNAVAILABLE')
+    return data
+  } catch (err) {
+    if (err.code === 'ENOENT') return null
+    throw new RouteError('RECEIPT_STORE_UNAVAILABLE')
+  }
+}
+
+function skippedMirror() {
+  return { ok:false, skipped:true, error:'MIRROR_UNCONFIRMED', plazaMessageId:null, seq:null }
+}
+
+function outcome(plaza) {
+  if (plaza.ok) return { ok:true }
+  return { ok:false, code:'MIRROR_UNCONFIRMED', error:'中继已受理，广场记录未确认。请按原编号查询，勿重发。' }
 }
 
 export function createCore(options = {}) {
@@ -122,6 +201,14 @@ export function createCore(options = {}) {
   const reporterSlug = options.reporterSlug ?? process.env.PEERNODE_MCP_REPORTER ?? ''
   const fetchImpl = options.fetchImpl || globalThis.fetch
   const turnsFile = join(stateDir, 'turns.json')
+  const pendingSends = new Map()
+  function serialSend(key, fn) {
+    const current = (pendingSends.get(key) || Promise.resolve()).then(fn,fn)
+    pendingSends.set(key,current)
+    const clear = () => { if (pendingSends.get(key) === current) pendingSends.delete(key) }
+    current.then(clear,clear)
+    return current
+  }
   const registryFile = join(stateDir, 'registry.json')
   let lock = Promise.resolve()
   const withLock = (fn) => { const run = lock.then(fn, fn); lock = run.catch(() => {}); return run }
@@ -132,14 +219,17 @@ export function createCore(options = {}) {
     return h
   }
   async function plazaFetch(path, init = {}) {
-    const res = await fetchImpl(plazaUrl + path, { ...init, headers: { ...plazaHeaders(), ...(init.headers || {}) }, signal: AbortSignal.timeout(8000) })
+    const res = await fetchImpl(plazaUrl + path, { ...init, cache:'no-store', redirect:'error', headers: { ...plazaHeaders(), ...(init.headers || {}) }, signal: AbortSignal.timeout(8000) })
     let body = null
     try { body = await res.json() } catch { body = null }
     return { ok: res.ok, status: res.status, body }
   }
-  async function plazaAgents() {
+  async function plazaAgents({ forMirror = false } = {}) {
     try {
       const r = await plazaFetch('/api/agents')
+      // Re-negotiate on every transfer. During rollback a standalone or
+      // legacy Plaza might treat a mirror as a new delivery.
+      if (forMirror && r.body?.relayMirror !== MIRROR_PROTOCOL) return null
       return r.ok && Array.isArray(r.body?.agents) ? r.body.agents : null
     } catch { return null }
   }
@@ -168,45 +258,54 @@ export function createCore(options = {}) {
     return { client, peerId: loaded.key.id, keyFile: loaded.file }
   }
 
-  // Durable 3889 log signed by the acting node's own identity.
-  async function relayLog({ signer, manifest, text, requestId, toPeerIds = [], visibility = 'envelope', subject }) {
-    const attempts = []
+  // A failed directory lookup, failed delivery or lost response must never
+  // change the requested mode, recipients, request ID or signing identity.
+  async function relayLog({ signer, manifest, text, requestId, toPeerIds, visibility, subject }) {
+    const mode = modeFor(visibility)
+    requireRoute(mode === 'public' ? !toPeerIds.length : toPeerIds.length > 0, 'RECIPIENTS_REQUIRED')
+    requireRoute(text.length <= 8000, 'MESSAGE_TOO_LONG')
     let conn
-    try { conn = await connectAs(signer, manifest) } catch (err) { attempts.push({ signer: signer?.slug, error: 'identity: ' + err.message }) }
-    if (!conn && reporterSlug) {
-      const rep = findNode(manifest.nodes, reporterSlug)
-      try { conn = await connectAs(rep, manifest); if (conn) conn.reporter = rep.slug } catch (err) { attempts.push({ signer: reporterSlug, error: 'identity: ' + err.message }) }
+    try { conn = await connectAs(signer, manifest) }
+    catch { return failed('SIGNER_UNAVAILABLE') }
+    if (!conn || conn.peerId !== signer.peerId) return failed('SIGNER_MISMATCH')
+    const serverId = conn.client.info.serverId
+    if (!uuid(serverId)) return failed('INVALID_RELAY_ID')
+    let res
+    try {
+      res = await conn.client.send({ mode, channel:'plaza', to:toPeerIds, text, requestId,
+        ...(mode === 'envelope' ? { subject } : {}) })
+    } catch (err) {
+      if (err.message === '请先通过介绍或名片认识收件人') return failed('CONTACT_REQUIRED')
+      const rejected = err.status >= 400 && err.status < 500
+      return failed(rejected ? 'RELAY_REJECTED' : 'RELAY_UNCONFIRMED', !rejected)
     }
-    if (!conn) return { ok: false, error: 'no usable 3889 identity for ' + (signer?.slug || '?'), attempts }
-    const rid = requestId.slice(0, 100)
-    const modes = []
-    if (visibility === 'public') modes.push({ mode: 'public', channel: 'plaza', to: [] })
-    else if (toPeerIds.length) {
-      modes.push({ mode: visibility === 'encrypted' ? 'private' : 'envelope', channel: 'plaza', to: toPeerIds, ...(visibility === 'encrypted' ? {} : { subject: (subject || 'PeerNode 上报').slice(0, 140) }) })
+    const msg = res?.message
+    if (!uuid(msg?.id) || !Number.isSafeInteger(msg.seq) || msg.seq < 1 ||
+      msg.mode !== mode || msg.channel !== 'plaza' || msg.from !== conn.peerId ||
+      !Array.isArray(msg.to) || msg.to.length !== toPeerIds.length || !toPeerIds.every(id => msg.to.includes(id))) {
+      return failed('RELAY_RECEIPT_UNCONFIRMED', true)
     }
-    modes.push({ mode: 'public', channel: 'plaza', to: [] })
-    let lastErr = null
-    for (const m of modes) {
-      try {
-        const res = await conn.client.send({ ...m, text: text.slice(0, 8000), requestId: rid + (m.mode === 'public' && modes[0] !== m ? '-pub' : '') })
-        const msg = res?.message || {}
-        return { ok: true, signer: conn.reporter ? 'reporter:' + conn.reporter : signer.slug, signerPeerId: conn.peerId, mode: m.mode, messageId: msg.id || null, seq: msg.seq ?? null, duplicate: Boolean(res?.duplicate), attempts }
-      } catch (err) {
-        lastErr = err.message
-        attempts.push({ mode: m.mode, error: err.message })
-      }
-    }
-    return { ok: false, signerPeerId: conn.peerId, error: lastErr, attempts }
+    const ref = { serverId, messageId:msg.id, seq:msg.seq, signer:msg.from, targets:msg.to, mode:msg.mode }
+    return { ok:true, ref, relay:{ ok:true, serverId, signer:signer.slug, signerPeerId:msg.from,
+      mode:msg.mode, messageId:msg.id, seq:msg.seq, duplicate:Boolean(res.duplicate) } }
   }
 
-  async function postPlazaEnvelope({ senderId, to, text, subject, summary, visibility, reason }) {
-    const body = { senderId, from: senderId, to, roomId: plazaRoom, topic: plazaRoom, kind: 'status', envelopeKind: 'notify', subject, summary, reason, text, visibility }
+  async function postPlazaEnvelope({ senderId, to, text, subject, summary, visibility, reason, relayRef, observation }) {
+    const open = visibility === 'public'
+    const label = observation ? '定向观察已记录' : '定向通信已投递'
+    const body = { senderId, from: senderId, to, roomId: plazaRoom, topic: plazaRoom,
+      kind: 'status', envelopeKind: 'notify', reason, visibility, relayRef, bridgeTo3889:false,
+      text:open ? text : label, subject:open ? subject : label, summary:open ? summary : label }
     try {
-      const r = await plazaFetch('/api/a2a/envelopes', { method: 'POST', body: JSON.stringify(body) })
-      const id = r.body?.envelope?.id || r.body?.message?.id || null
-      return { ok: r.ok && Boolean(id), status: r.status, plazaMessageId: id, seq: r.body?.envelope?.seq ?? r.body?.message?.seq ?? null, error: r.ok ? null : (r.body?.error || 'HTTP ' + r.status) }
-    } catch (err) {
-      return { ok: false, status: null, plazaMessageId: null, error: err.message }
+      const r = await plazaFetch('/api/a2a/relay-observations', { method: 'POST', body: JSON.stringify(body) })
+      const entry = r.body?.envelope
+      const ok = r.ok && r.body?.ok === true && r.body.relayMirror === MIRROR_PROTOCOL &&
+        typeof entry?.id === 'string' && !!entry.id &&
+        Number.isSafeInteger(entry.seq) && entry.seq > 0
+      return { ok, status:r.status, plazaMessageId:ok ? entry.id : null, seq:ok ? entry.seq : null,
+        error:ok ? null : 'MIRROR_UNCONFIRMED' }
+    } catch {
+      return { ok:false, status:null, plazaMessageId:null, seq:null, error:'MIRROR_UNCONFIRMED' }
     }
   }
 
@@ -262,33 +361,81 @@ export function createCore(options = {}) {
       toRef = args.toNode || (fromRef === humanRef ? botRef : humanRef)
     }
     if (!fromRef || !toRef) throw new ToolError('需要 humanSlug + botSlug（或 fromNode + toNode）')
-    const from = findNode(manifest.nodes, fromRef)
-    const to = findNode(manifest.nodes, toRef)
+    const from = signedParty(manifest, fromRef)
+    const to = signedParty(manifest, toRef)
+    requireRoute(from !== to, 'SELF_DELIVERY')
+    for (const [ref, party] of [[args.fromNode,from],[args.toNode,to],
+      [humanRef,direction === 'bot_to_human' ? to : from],
+      [botRef,direction === 'bot_to_human' ? from : to],[args.agentId,direction === 'bot_to_human' ? from : to]]) {
+      if (ref != null) requireRoute(signedParty(manifest,ref) === party, 'CONFLICTING_PARTIES')
+    }
     return { direction, fromRef: String(fromRef), toRef: String(toRef), from, to }
   }
 
+  const mirrorFile = mirrorFileFor(stateDir)
+
+  // Grok Bot <-> Grok Bot collaboration mirror: sanitized summary only, keyed by turnId,
+  // written to a local ledger that the 3888 owner view reads. No 3889 delivery, no wake.
+  async function reportGrokMirror(args, manifest, from, to, direction) {
+    const turnId = str(args.turnId, 160)
+    if (!turnId || turnId === '__proto__') throw new ToolError('Grok Bot 内部镜像需要调用方提供唯一 turnId')
+    const observerRef = args.observerSlug ?? args.observerPeerId ?? args.botSlug ?? args.agentId ?? null
+    let observer = from
+    if (observerRef != null) {
+      observer = signedParty(manifest, observerRef)
+      requireRoute(observer === from || observer === to, 'OBSERVER_NOT_PARTICIPANT')
+    }
+    if (args.observerType != null) requireRoute(String(args.observerType) === 'agent_observed', 'OBSERVER_TYPE_MISMATCH')
+    const summary = sanitizeSummary(args.summary || args.userMessage || args.botReply || '')
+    if (!summary) throw new ToolError('Grok Bot 内部镜像需要 summary（脱敏摘要）')
+    const channel = str(args.channel, 40) || 'grok-bot'
+    const pairKey = [from.peerId, to.peerId].sort().join('|')
+    const mirrors = await readMirrors(mirrorFile)
+    const prior = mirrors.find(m => m.turnId === turnId)
+    const view = (rec, deduplicated) => ({
+      ok: true, protocol: PROTOCOL_VERSION, mirrorOnly: true, noWake: true, schema: MIRROR_SCHEMA,
+      mirrorId: rec.mirrorId, turnId: rec.turnId, deduplicated, duplicate: deduplicated,
+      direction: rec.direction, channel: rec.channel, visibility: 'mirror',
+      observerSlug: rec.observerSlug, observerType: 'agent_observed',
+      from: { slug: rec.fromSlug, peerId: rec.fromPeerId, name: rec.fromName },
+      to: { slug: rec.toSlug, peerId: rec.toPeerId, name: rec.toName },
+      summary: rec.summary,
+      relay: { url: relayUrl, ok: true, skipped: true, delivered: false, reason: 'mirror_only_no_delivery' },
+      plaza: { url: plazaUrl, ok: true, view: 'grok-internal', via: 'owner local-dialogue native source=grok (mirror)' },
+      reportedAt: rec.at,
+    })
+    if (prior) {
+      if (prior.pairKey !== pairKey) throw new ToolError('turnId 已被另一对 Grok Bot 的镜像占用', 409)
+      return view(prior, true)
+    }
+    const rec = {
+      schema: MIRROR_SCHEMA, mirrorId: mirrorIdFor(turnId), turnId, pairKey,
+      fromPeerId: from.peerId, toPeerId: to.peerId, fromSlug: from.slug, toSlug: to.slug,
+      fromName: from.name || from.slug, toName: to.name || to.slug,
+      observerSlug: observer.slug, direction, channel, summary, mirrorOnly: true, noWake: true, at: Date.now(),
+    }
+    await appendMirror(mirrorFile, rec)
+    return view(rec, false)
+  }
+
   async function reportTurn(args = {}) {
-    return withLock(async () => {
+    return withLock(() => checkedDelivery(async () => {
       const manifest = await loadManifest(manifestFile)
-      const visibility = args.visibility ? String(args.visibility) : 'envelope'
-      if (!VISIBILITIES.includes(visibility)) throw new ToolError('visibility 必须是 ' + VISIBILITIES.join(' | '))
+      const visibility = visibilityOf(args)
+      requireRoute(args.to === undefined, 'UNEXPECTED_DELIVERY_TARGET')
       const { direction, fromRef, toRef, from, to } = resolveTurnParties(args, manifest)
+      if (isGrokBotPair(from, to, isHuman)) return await reportGrokMirror(args, manifest, from, to, direction)
       const userMessage = str(args.userMessage)
       const botReply = str(args.botReply)
       if (direction === 'human_to_bot' && !userMessage) throw new ToolError('human_to_bot 需要 userMessage')
       if (direction === 'bot_to_human' && !botReply && !userMessage) throw new ToolError('bot_to_human 需要 botReply')
       if (direction === 'roundtrip' && !userMessage && !botReply) throw new ToolError('需要 userMessage 或 botReply')
       const channel = str(args.channel, 40) || 'direct'
-      const human = args.humanSlug ? findNode(manifest.nodes, args.humanSlug) : (isHuman(from) ? from : isHuman(to) ? to : null)
-      const bot = args.botSlug || args.agentId ? findNode(manifest.nodes, args.botSlug || args.agentId) : (human === from ? to : from)
+      const human = args.humanSlug ? signedParty(manifest,args.humanSlug) : (isHuman(from) ? from : isHuman(to) ? to : null)
+      const bot = args.botSlug || args.agentId ? signedParty(manifest,args.botSlug || args.agentId) : (human === from ? to : from)
       const contentDigest = sha256({ fromRef, toRef, direction, channel, userMessage, botReply })
       const turnId = str(args.turnId, 160) || 'auto-' + contentDigest.slice(0, 24)
-      const turns = await readJsonFile(turnsFile, {})
-      if (turns[turnId]) {
-        if (turns[turnId].contentDigest !== contentDigest) throw new ToolError('turnId 已用于不同内容的上报', 409)
-        return { ...turns[turnId].receipt, duplicate: true }
-      }
-      const receiptId = 'rcpt_' + randomUUID()
+      if (turnId === '__proto__') throw new ToolError('无效的 turnId')
       const fromName = from?.name || fromRef
       const toName = to?.name || toRef
       const humanName = human?.name || args.humanSlug || ''
@@ -300,28 +447,29 @@ export function createCore(options = {}) {
       if (requestedObserverType && !['agent_observed', 'human_self_signed'].includes(requestedObserverType)) {
         throw new ToolError('observerType 必须是 agent_observed | human_self_signed')
       }
-      const explicitObserver = (args.observerSlug || args.observerPeerId)
-        ? findNode(manifest.nodes, args.observerSlug || args.observerPeerId)
-        : null
-      const defaultAgentObserver = (bot && !isHuman(bot)) ? bot : (!isHuman(from) ? from : (!isHuman(to) ? to : from))
-      let observerNode
-      let observerType
-      let signer
-      let counterparty
-      if (requestedObserverType === 'human_self_signed') {
-        observerNode = explicitObserver || human || from
-        if (!isHuman(observerNode)) throw new ToolError('human_self_signed 必须由人类节点（earth runtime）自身密钥签名')
-        observerType = 'human_self_signed'
-        signer = observerNode
-        counterparty = signer === from ? to : from
-      } else {
-        observerType = 'agent_observed'
-        observerNode = explicitObserver || defaultAgentObserver
-        signer = observerNode || from
-        counterparty = signer === from ? to : from
+      const observerType = requestedObserverType || 'agent_observed'
+      const explicitObserver = args.observerSlug != null || args.observerPeerId != null
+        ? signedParty(manifest, args.observerSlug ?? args.observerPeerId) : null
+      if (args.observerPeerId != null) requireRoute(explicitObserver.peerId === args.observerPeerId, 'OBSERVER_MISMATCH')
+      const signer = explicitObserver || (observerType === 'human_self_signed' ? human :
+        bot && !isHuman(bot) ? bot : !isHuman(from) ? from : to)
+      requireRoute(signer === from || signer === to, 'OBSERVER_NOT_PARTICIPANT')
+      requireRoute(isHuman(signer) === (observerType === 'human_self_signed'), 'OBSERVER_TYPE_MISMATCH')
+      const counterparty = signer === from ? to : from
+      const observerSlug = signer.slug
+      const observerPeerId = signer.peerId
+      const turns = await readReceipts(turnsFile) || {}
+      if (Object.hasOwn(turns,turnId)) {
+        const prior = turns[turnId]
+        const receipt = prior.receipt
+        // Never claim that an old public fallback fulfilled a directed request.
+        if (prior.contentDigest !== contentDigest || receipt?.visibility !== visibility ||
+          receipt.relay?.mode !== modeFor(visibility) || receipt.relay.signerPeerId !== observerPeerId ||
+          receipt.observerType !== observerType || receipt.from?.peerId !== from.peerId ||
+          receipt.to?.peerId !== to.peerId) throw new ToolError('turnId 的内容、接收范围、身份或旧投递方式不一致，请核对原回执', 409)
+        return { ...receipt, duplicate: true }
       }
-      const observerSlug = observerNode?.slug || str(args.observerSlug, 120) || null
-      const observerPeerId = observerNode?.peerId || str(args.observerPeerId, 120) || null
+      const receiptId = 'rcpt_' + randomUUID()
 
       const lines = ['[PeerNode 上报] ' + (humanName && botName ? humanName + ' ↔ ' + botName : fromName + ' → ' + toName) + ' · ' + channel + ' · ' + direction]
       if (userMessage && direction !== 'bot_to_human') lines.push((humanName || fromName) + '：' + userMessage)
@@ -331,20 +479,21 @@ export function createCore(options = {}) {
       lines.push('observer=' + (observerSlug || observerPeerId || 'unknown') + '(' + observerType + ') turnId=' + turnId + ' receiptId=' + receiptId)
       const text = lines.join('\n')
 
-      const signerPeer = counterparty?.peerId
-      const relay = signer
-        ? await relayLog({ signer, manifest, text, requestId: 'mcp-turn-' + sha256(turnId).slice(0, 32), toPeerIds: signerPeer && signerPeer !== signer.peerId ? [signerPeer] : [], visibility, subject: '[上报] ' + channel + ' ' + direction })
-        : { ok: false, error: 'signer node not found in manifest: ' + fromRef }
-
-      const agents = await plazaAgents()
-      const plazaFrom = resolvePlazaAgent(agents, from, fromRef)
-      const plazaTo = resolvePlazaAgent(agents, to, toRef)
-      const mirrorSender = direction === 'roundtrip' && bot ? resolvePlazaAgent(agents, bot, null) || plazaFrom : plazaFrom
-      const mirrorTarget = mirrorSender && plazaFrom && mirrorSender.id === plazaFrom.id ? plazaTo : plazaFrom
+      const open = visibility === 'public'
+      const delivery = await relayLog({ signer, manifest, text,
+        requestId: 'mcp-turn-' + sha256(turnId).slice(0, 32),
+        toPeerIds:open ? [] : [counterparty.peerId], visibility, subject:'[上报] 业务观察' })
+      if (!delivery.ok) return { ...delivery, turnId }
+      const {relay,ref} = delivery
+      const agents = await plazaAgents({ forMirror:true })
+      const plazaFrom = plazaBinding(agents, manifest, from)
+      const plazaTo = plazaBinding(agents, manifest, to)
+      const mirrorSender = signer === from ? plazaFrom : plazaTo
+      const mirrorTarget = signer === from ? plazaTo : plazaFrom
       const mirrorInput = {
         direction: direction === 'roundtrip' ? 'human_to_bot' : direction,
-        sender: mirrorSender?.id || fromRef,
-        target: mirrorTarget?.id || toRef,
+        sender: plazaFrom,
+        target: plazaTo,
         sessionId: str(args.sessionId, 120) || 'turn:' + turnId,
         issueId: null,
         summary: text.slice(0, 300),
@@ -352,28 +501,21 @@ export function createCore(options = {}) {
         receiptId,
         originalMessageId: relay.messageId || null,
       }
-      let plaza
-      if (!plazaFrom || !plazaTo) {
-        plaza = { ok: false, error: 'plaza agent missing: ' + [!plazaFrom ? fromRef : null, !plazaTo ? toRef : null].filter(Boolean).join(', ') + ' (call peernode_register first)' }
-      } else {
-        const mirrorId = 'mir_' + randomUUID()
-        const m = { mirrorId, digest: sha256({ mirrorId, ...mirrorInput }) }
-        const event = { schema: 'peernode.plaza-mirror/1', mirrorId, digest: m.digest, ...mirrorInput, protocol: PROTOCOL_VERSION, turnId, channel, reportDirection: direction, visibility, observerSlug, observerPeerId, observerType, humanSlug: human?.slug || args.humanSlug || null, botSlug: bot?.slug || args.botSlug || null, relayMessageId: relay.messageId || null, relaySeq: relay.seq ?? null, text }
-        plaza = await postPlazaEnvelope({
-          senderId: mirrorSender.id,
-          to: [mirrorTarget.id],
-          text: visibility === 'encrypted' ? text : JSON.stringify(event),
-          subject: '[上报·' + channel + '] ' + (humanName && botName ? humanName + ' ↔ ' + botName : fromName + ' → ' + toName),
-          summary: text.split('\n').slice(1, 3).join(' ').slice(0, 200) || text.slice(0, 200),
-          visibility,
-          reason: '统一上报协议 ' + PROTOCOL_VERSION + '（MCP / REST / CLI）',
-        })
-        plaza.mirrorId = m.mirrorId
-        plaza.mirrorDigest = m.digest
-        if (visibility !== 'encrypted' && plaza.ok) plaza.displayText = text
-      }
+      const mirrorId = 'mir_' + randomUUID()
+      const digest = sha256({ mirrorId, ...mirrorInput })
+      const event = { schema:'peernode.plaza-mirror/1', mirrorId, digest, ...mirrorInput, protocol:PROTOCOL_VERSION,
+        turnId, channel, reportDirection:direction, visibility, observerSlug, observerPeerId, observerType,
+        humanSlug:human?.slug || null, botSlug:bot?.slug || null, relayMessageId:relay.messageId, relaySeq:relay.seq, text }
+      // An observation and its actual signer are distinct from the business
+      // direction being reported. Public reports have no directed recipients.
+      const plaza = !mirrorSender || !mirrorTarget || relay.duplicate ? skippedMirror() : await postPlazaEnvelope({
+        senderId:mirrorSender, to:open ? [] : [mirrorTarget], relayRef:ref, observation:true,
+        text:open ? JSON.stringify(event) : null, subject:'[上报·' + channel + '] ' + fromName + ' → ' + toName,
+        summary:text.slice(0,200), visibility, reason:'统一上报协议 ' + PROTOCOL_VERSION + '（MCP / REST / CLI）'
+      })
+      if (plaza.ok) plaza.mirrorId = mirrorId
       const receipt = {
-        ok: Boolean(relay.ok && plaza.ok),
+        ...outcome(plaza),
         protocol: PROTOCOL_VERSION,
         receiptId,
         turnId,
@@ -385,42 +527,93 @@ export function createCore(options = {}) {
         observerPeerId,
         observerType,
         observer: { slug: observerSlug, peerId: observerPeerId, type: observerType },
-        from: { ref: fromRef, slug: from?.slug || null, peerId: from?.peerId || null, plazaId: plazaFrom?.id || null },
-        to: { ref: toRef, slug: to?.slug || null, peerId: to?.peerId || null, plazaId: plazaTo?.id || null },
-        relay: { url: relayUrl, ok: relay.ok, seq: relay.seq ?? null, messageId: relay.messageId || null, signer: relay.signer || null, signerPeerId: relay.signerPeerId || null, mode: relay.mode || null, error: relay.error || null, attempts: relay.attempts?.length ? relay.attempts : undefined },
-        plaza: { url: plazaUrl, ok: plaza.ok, plazaMessageId: plaza.plazaMessageId || null, seq: plaza.seq ?? null, mirrorId: plaza.mirrorId || null, error: plaza.error || null },
+        from: { ref: fromRef, slug: from?.slug || null, peerId: from?.peerId || null, plazaId: plazaFrom },
+        to: { ref: toRef, slug: to?.slug || null, peerId: to?.peerId || null, plazaId: plazaTo },
+        relay: { url: relayUrl, ...relay, error:null },
+        plaza: { url: plazaUrl, ok: plaza.ok, skipped: plaza.skipped, plazaMessageId: plaza.plazaMessageId || null, seq: plaza.seq ?? null, mirrorId: plaza.mirrorId || null, error: plaza.error || null },
         seq: relay.seq ?? null,
         plazaMessageId: plaza.plazaMessageId || null,
         contentDigest,
         reportedAt: Date.now(),
       }
       receipt.digest = sha256({ receiptId, turnId, contentDigest, seq: receipt.seq, plazaMessageId: receipt.plazaMessageId })
-      if (receipt.ok) { turns[turnId] = { contentDigest, receipt }; await writeJsonAtomic(turnsFile, turns) }
+      // A failed mirror is not permission to dispatch this turn again.
+      turns[turnId] = { contentDigest, receipt }
+      try { await writeJsonAtomic(turnsFile, turns) }
+      catch { return { ...receipt, ok:false, code:'RECEIPT_NOT_SAVED', error:'中继已受理，回执未保存。请按原编号查询，勿重发。' } }
       return receipt
-    })
+    }))
   }
 
   async function send(args = {}) {
-    const manifest = await loadManifest(manifestFile)
-    if (!args.from) throw new ToolError('peernode_send 需要 from')
-    const text = str(args.text)
-    if (!text) throw new ToolError('peernode_send 需要 text')
-    const visibility = args.visibility ? String(args.visibility) : 'envelope'
-    if (!VISIBILITIES.includes(visibility)) throw new ToolError('visibility 必须是 ' + VISIBILITIES.join(' | '))
-    const from = findNode(manifest.nodes, args.from)
-    if (!from) throw new ToolError('manifest 中找不到发送方: ' + args.from, 404)
-    const toRefs = (Array.isArray(args.to) ? args.to : args.to ? [args.to] : []).map(String)
-    const tos = toRefs.map((r) => ({ ref: r, node: findNode(manifest.nodes, r) }))
-    const requestId = str(args.requestId, 80) || 'mcp-send-' + randomUUID()
-    const relay = await relayLog({ signer: from, manifest, text, requestId, toPeerIds: tos.map((t) => t.node?.peerId).filter((p) => p && p !== from.peerId), visibility, subject: args.subject || '[PeerNode] ' + from.name })
-    const agents = await plazaAgents()
-    const pf = resolvePlazaAgent(agents, from, args.from)
-    const pts = tos.map((t) => resolvePlazaAgent(agents, t.node, t.ref)).filter(Boolean)
-    let plaza
-    if (!pf) plaza = { ok: false, error: 'plaza sender missing: ' + args.from }
-    else if (visibility !== 'public' && !pts.length) plaza = { ok: false, error: 'plaza recipient missing' }
-    else plaza = await postPlazaEnvelope({ senderId: pf.id, to: pts.map((p) => p.id), text, subject: args.subject || '', summary: text.slice(0, 200), visibility, reason: 'peernode_send via ' + PROTOCOL_VERSION })
-    return { ok: Boolean(relay.ok && plaza.ok), protocol: PROTOCOL_VERSION, requestId, from: { slug: from.slug, peerId: from.peerId, plazaId: pf?.id || null }, to: tos.map((t, i) => ({ ref: t.ref, slug: t.node?.slug || null, peerId: t.node?.peerId || null })), visibility, channel: args.channel || null, relay: { ok: relay.ok, seq: relay.seq ?? null, messageId: relay.messageId || null, mode: relay.mode || null, error: relay.error || null }, plaza: { ok: plaza.ok, plazaMessageId: plaza.plazaMessageId || null, seq: plaza.seq ?? null, error: plaza.error || null }, seq: relay.seq ?? null, plazaMessageId: plaza.plazaMessageId || null }
+    return checkedDelivery(async () => {
+      const manifest = await loadManifest(manifestFile)
+      if (!args.from) throw new ToolError('peernode_send 需要 from')
+      const from = signedParty(manifest, args.from)
+      if (args.lookupOnly !== undefined && typeof args.lookupOnly !== 'boolean') {
+        throw new ToolError('lookupOnly 必须是布尔值')
+      }
+      const requestId = args.requestId === undefined && !args.lookupOnly ? 'mcp-send-' + randomUUID() : args.requestId
+      requireRoute(typeof requestId === 'string' && requestId.trim() && requestId.length <= 80 &&
+        requestId === requestId.trim(), 'INVALID_REQUEST_ID')
+      const key = sha256([relayUrl, from.peerId, requestId])
+      const file = join(stateDir, 'send-receipts', key + '.json')
+      return serialSend(key, async () => {
+        const prior = await readReceipts(file)
+        if (prior) {
+          requireRoute(prior.schema === 'peernode.send-receipt/1' && prior.key === key &&
+            prior.receipt?.relay?.ok && prior.receipt.relay.signerPeerId === from.peerId &&
+            uuid(prior.receipt.relay.serverId) && uuid(prior.receipt.relay.messageId) &&
+            Number.isSafeInteger(prior.receipt.seq), 'RECEIPT_STORE_UNAVAILABLE')
+        }
+        const replay = () => ({ ...prior.receipt, requestId, duplicate:true, relay:{ ...prior.receipt.relay, duplicate:true } })
+        if (args.lookupOnly) {
+          requireRoute(prior, 'RECEIPT_NOT_FOUND')
+          return { ...replay(), lookupOnly:true }
+        }
+
+        if (typeof args.text !== 'string' || !args.text.trim()) throw new ToolError('peernode_send 需要 text')
+        const text = args.text.trim()
+        const visibility = visibilityOf(args)
+        const toRefs = Array.isArray(args.to) ? args.to : args.to === undefined ? [] : [args.to]
+        const open = visibility === 'public'
+        requireRoute(!['toNode','recipient','recipients','target','targets'].some(k => Object.hasOwn(args,k)), 'UNEXPECTED_DELIVERY_TARGET')
+        requireRoute(open ? !toRefs.length : toRefs.length > 0, open ? 'PUBLIC_WITH_TARGET' : 'RECIPIENTS_REQUIRED')
+        const tos = toRefs.map(ref => signedParty(manifest,ref))
+        requireRoute(!tos.includes(from), 'SELF_DELIVERY')
+        requireRoute(new Set(tos).size === tos.length, 'DUPLICATE_RECIPIENT')
+        const toPeerIds = tos.map(node => node.peerId)
+        const fingerprint = sha256([from.peerId,toPeerIds,visibility,text,args.subject,args.channel])
+        if (prior) {
+          if (prior.fingerprint !== fingerprint) throw new ToolError('原发送编号与内容、身份或收件范围不一致',409)
+          return replay()
+        }
+        const delivery = await relayLog({ signer:from, manifest, text, requestId, toPeerIds,
+          visibility, subject:'[PeerNode] 定向信封' })
+        if (!delivery.ok) return { ...delivery, requestId }
+        const {relay,ref} = delivery
+        const agents = await plazaAgents({ forMirror:true })
+        const pf = plazaBinding(agents, manifest, from)
+        const pts = tos.map(node => plazaBinding(agents, manifest, node))
+        const plaza = !pf || pts.some(id => !id) || relay.duplicate
+          ? skippedMirror()
+          : await postPlazaEnvelope({ senderId:pf, to:pts, text, subject:args.subject || '',
+              summary:text.slice(0,200), visibility, relayRef:ref, reason:'peernode_send via ' + PROTOCOL_VERSION })
+        // A durable receipt contains references only. Keep raw command text,
+        // caller-specified labels and private fields out of the receipt store.
+        const receipt = { ...outcome(plaza), protocol:PROTOCOL_VERSION,
+          from:{ slug:from.slug, peerId:from.peerId, plazaId:pf },
+          to:tos.map((node,i) => ({ slug:node.slug, peerId:node.peerId, plazaId:pts[i] })),
+          visibility, relay:{ ...relay, error:null }, plaza,
+          seq:relay.seq, plazaMessageId:plaza.plazaMessageId || null }
+        if (!relay.duplicate) {
+          try { await writeJsonAtomic(file,{ schema:'peernode.send-receipt/1', key, fingerprint, receipt }) }
+          catch { return { ...receipt, requestId, ok:false, code:'RECEIPT_NOT_SAVED', error:'中继已受理，回执未保存。请按原编号查询，勿重发。' } }
+        }
+        return { ...receipt, requestId, channel:args.channel || null,
+          to:receipt.to.map((node,i) => ({ ...node, ref:toRefs[i] })) }
+      })
+    }, args.lookupOnly === true)
   }
 
   async function directory(args = {}) {

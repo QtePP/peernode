@@ -4,6 +4,8 @@ import { createServer } from 'node:http'
 import { timingSafeEqual, randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { createCore, TOOL_DEFINITIONS, ToolError, PROTOCOL_VERSION } from './core.mjs'
+import { serveAgentInstall } from './agent-install.mjs'
+import { serveAgentMail } from './agent-mail.mjs'
 
 const SERVER_INFO = { name: 'peernode-report', version: '1.0.0' }
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -66,12 +68,17 @@ function sendJson(res, status, body, headers = {}) {
 
 const REST = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.rest, t.name]))
 
-export function createHttpServer({ core = createCore(), token = process.env.PEERNODE_MCP_TOKEN || '' } = {}) {
+export function createHttpServer({ core = createCore(), token = process.env.PEERNODE_MCP_TOKEN || '', paymentGo = null, agentInstall = null, agentMail = null } = {}) {
   const sessions = new Set()
   return createServer(async (req, res) => {
     const url = new URL(req.url, 'http://' + (req.headers.host || '127.0.0.1'))
     const p = url.pathname.replace(/\/+$/, '') || '/'
     try {
+      // The separate VM endpoint requires a pinned worker signature and cannot
+      // call the reporting API, RPC handlers, prompt dispatch or other routes.
+      if (paymentGo && req.url === '/v1/runtime/paymentgo') return await paymentGo.serve(req, res)
+      if (agentInstall && req.url === '/v1/runtime/agent-install' && await agentInstall(req, res)) return
+      if (agentMail && req.url === '/v1/runtime/agent-mail' && await agentMail(req, res)) return
       if (p === '/health' && req.method === 'GET') return sendJson(res, 200, { ...(await core.health()), auth: token ? 'bearer' : 'none' })
       if (p === '/' && req.method === 'GET') return sendJson(res, 200, { service: SERVER_INFO, protocol: PROTOCOL_VERSION, mcp: 'POST /mcp', rest: Object.keys(REST), health: '/health', auth: token ? 'bearer' : 'none' })
       const isMcp = p === '/mcp'
@@ -145,9 +152,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else {
     const port = Number(process.env.PEERNODE_MCP_PORT || 3892)
     const host = process.env.PEERNODE_MCP_HOST || '127.0.0.1'
-    const server = createHttpServer()
+    let paymentGo = null
+    try {
+      const { paymentGoHost } = await import('./paymentgo-host.mjs')
+      const { resumeGrokBuild } = await import('./paymentgo-resume.mjs')
+      paymentGo = await paymentGoHost(undefined, { onOffline: resumeGrokBuild })
+    } catch { console.error('PaymentGo VM disabled: check the private worker binding') }
+    const server = createHttpServer({ paymentGo, agentInstall: serveAgentInstall, agentMail: serveAgentMail })
     server.listen(port, host, () => console.log('PeerNode MCP/REST 上报服务 http://' + host + ':' + server.address().port + ' auth=' + (process.env.PEERNODE_MCP_TOKEN ? 'bearer' : 'none')))
-    const stop = () => server.close(() => process.exit(0))
+    const stop = () => { paymentGo?.close(); server.close(() => process.exit(0)) }
     process.once('SIGTERM', stop)
     process.once('SIGINT', stop)
   }

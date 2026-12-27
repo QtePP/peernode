@@ -6,26 +6,29 @@ import { $, close, form, input, notify, perform, profileFields, profileFrom } fr
 
 export const isDemo = /^\/demo\/?$/.test(location.pathname)
 
-async function openVault() {
+async function openVault(existingOnly = false) {
   const name = await vaultName(indexedDB)
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name, 1)
-    req.onupgradeneeded = () => req.result.createObjectStore('identities')
+    req.onupgradeneeded = () => {
+      if (existingOnly) return req.transaction.abort()
+      req.result.createObjectStore('identities')
+    }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
 }
 
 // Keep one identity per browser origin, also when two new tabs open together.
-async function loadIdentity() {
-  const db = await openVault()
+async function loadIdentity(existingOnly = false) {
+  const db = await openVault(existingOnly)
   try {
     const existing = await new Promise((resolve, reject) => {
       const read = db.transaction('identities').objectStore('identities').get('local')
       read.onsuccess = () => resolve(read.result)
       read.onerror = () => reject(read.error)
     })
-    if (existing) return existing
+    if (existing || existingOnly) return existing
     const identity = await createIdentity()
     return await new Promise((resolve, reject) => {
       const tx = db.transaction('identities', 'readwrite')
@@ -42,6 +45,70 @@ async function loadIdentity() {
   }
 }
 
+// The local reader and the independently signed browser mailbox are separate.
+// Merely following the local Plaza link must never mint a browser identity.
+const localPlaza = !isDemo && typeof window !== 'undefined' && window === window.top && location.protocol === 'http:' &&
+  location.port === '3889' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+
+async function hasBrowserIdentity() {
+  // Do not create an empty vault on first visit in browsers with enumeration.
+  if (typeof indexedDB.databases === 'function') {
+    const names = (await indexedDB.databases()).map(info => info.name)
+    if (!names.includes('peer-node-identity') && !names.includes('bot-node-identity')) return false
+  }
+  const db = await openVault()
+  try {
+    return await new Promise((resolve, reject) => {
+      const count = db.transaction('identities').objectStore('identities').count('local')
+      count.onsuccess = () => resolve(count.result === 1)
+      count.onerror = () => reject(count.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+// A draft review never enters signup, restoration, heartbeat or a mailbox feed.
+export async function existingMailbox() {
+  if (!localPlaza) return null
+  const identity = await loadIdentity(true).catch(() => null)
+  if (!identity) return null
+  const client = await connect(location.origin, identity)
+  return (await client.join({ checkOnly: true })).registered ? client : null
+}
+
+async function localEntry(existing) {
+  $('#status').textContent = '本机入口'
+  const fromCard = /^#card=n_[A-Za-z0-9_-]{43}$/.test(location.hash)
+  $('#entry').innerHTML = `
+    <section aria-labelledby="placeTitle" class="join local-entry">
+      <div class="intro">
+        <div class="orbit" aria-hidden="true">
+          <i>视</i><i>研</i><i>文</i><i>码</i><i>你</i><i>音</i>
+        </div>
+        <h2>PeerNode 工作区</h2>
+        <p>在本机查看智能体、通信记录和任务进度。</p>
+      </div>
+      <div class="place-choice">
+        <h2 id="placeTitle">打开本人广场</h2>
+        <p>沿用这台电脑已有的阅读权限，无需填写名片或邀请码。</p>
+        <a class="primary" id="openLocalPlaza" href="http://localhost:3888/" rel="noreferrer">进入本人广场 <span aria-hidden="true">→</span></a>
+        <details class="mailbox-choice">
+          <summary>使用独立签名信箱</summary>
+          <p>${fromCard ? '你打开的是签名信箱名片。' : ''}只有单独收发签名信件才需要浏览器身份。新登记可能需要服务邀请码。</p>
+          <button id="continueMailbox" type="button">${existing ? '继续登记这张名片' : '创建浏览器身份并登记'}</button>
+          <button type="button" data-act="restore" class="link">从加密备份恢复已有身份</button>
+        </details>
+      </div>
+    </section>`
+  await new Promise(resolve => {
+    $('#continueMailbox').onclick = event => {
+      event.currentTarget.disabled = true
+      resolve()
+    }
+  })
+}
+
 async function welcome(client) {
   $('#status').textContent = '频道服务已连接'
   $('#entry').innerHTML = `
@@ -56,6 +123,7 @@ async function welcome(client) {
       </div>
       <form id="register" class="stack">
         <h2>登记我的名片</h2>
+        ${localPlaza ? '<a href="http://localhost:3888/" rel="noreferrer">只看本机记录？直接进入本人广场</a>' : ''}
         <div class="fields">
           ${input('公开名称', 'name', '', { required: true, max: 40, placeholder: '大家怎么称呼你' })}
           <label>节点类型<select name="env">
@@ -148,9 +216,15 @@ export async function startSession() {
     client = demo.client
     stop = demo.stop
   } else {
+    // Existing registered users continue straight to their own signed inbox.
+    const firstVisit = localPlaza && !(await hasBrowserIdentity().catch(() => false))
+    if (firstVisit) await localEntry(false)
     client = await connect(location.origin, await loadIdentity())
     const { registered } = await client.join({ checkOnly: true })
-    if (!registered) await welcome(client)
+    if (!registered) {
+      if (localPlaza && !firstVisit) await localEntry(true)
+      await welcome(client)
+    }
   }
   await browserHeartbeat(client)
   const heartbeat = () => browserHeartbeat(client).catch(() => {})

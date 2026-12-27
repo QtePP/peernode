@@ -7,6 +7,7 @@ import { loadIdentity } from '../lib/key-file.mjs'
 import { observeRuntime } from '../lib/runtime.mjs'
 import { createApprenticeTool } from './apprentice.mjs'
 import { registerTools } from './tools.mjs'
+import { bindCua } from './cua.mjs'
 
 async function run() {
   const key = await loadIdentity(peerEnv('PEER_NODE_KEY'))
@@ -16,7 +17,8 @@ async function run() {
   const apprentice = createApprenticeTool({
     directory: peerEnv('PEER_NODE_CHILD_DIR'), invite: peerEnv('PEER_NODE_INVITE'), url, client,
   })
-  const tools = registerTools(server, client, apprentice, refresh)
+  const cua = await bindCua(client)
+  const tools = registerTools(server, client, apprentice, refresh, cua)
   let renewing
   let refreshing
   let lastQuota
@@ -55,7 +57,7 @@ async function run() {
     if (stopped) return
     stopped = true
     clearInterval(timer)
-    await Promise.allSettled([renewing, refreshing])
+    await Promise.allSettled([renewing, refreshing, cua?.close()])
     await presence('offline').catch(() => console.error('PeerNode 将在心跳到期后离线。'))
   }
   server.server.onclose = release

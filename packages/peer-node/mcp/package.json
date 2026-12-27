@@ -6,7 +6,8 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test adapter.test.mjs"
+    "test": "node --test adapter.test.mjs cua.test.mjs ../adapters/skydive/skydive.test.mjs",
+    "demo:cua": "node --test --test-name-pattern=PeerNode.CUA.demo cua.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

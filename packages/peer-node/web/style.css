@@ -341,3 +341,15 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue); f
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important }
 }
+
+/* Local navigation is separate from signed node registration. */
+.local-entry .place-choice { padding: clamp(24px,5vw,52px); align-self: center; min-width: 0 }
+.local-entry .place-choice p { margin: 10px 0 21px; color: #52687a; line-height: 1.75; font-size: 15px }
+.local-entry #openLocalPlaza { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-radius: 9px; font-size: 16px; font-weight: 600; color: #fff; text-decoration: none }
+.local-entry #openLocalPlaza:hover { background: #134baf }
+.local-entry .mailbox-choice { margin-top: 28px; padding-top: 19px; border-top: 1px solid var(--line) }
+.local-entry .mailbox-choice summary { color: #425a73; font-size: 14px; font-weight: 600 }
+.local-entry .mailbox-choice p { font-size: 13px; margin-bottom: 12px }
+.local-entry #continueMailbox { display: flex; background: var(--tint); color: var(--blue); margin-bottom: 14px; min-height: 38px }
+.local-entry .mailbox-choice .link { font-size: 13px }
+@media (max-width: 560px) { .local-entry .place-choice { width: 100% } }

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { createCore, ToolError } from './core.mjs'
 
 const COMMANDS = { register: '/v1/register', 'report-turn': '/v1/report-turn', send: '/v1/send', directory: '/v1/directory' }
-const BOOL = new Set(['createOnPlaza', 'direct', 'help'])
+const BOOL = new Set(['createOnPlaza', 'direct', 'help', 'lookupOnly'])
 
 export function parseArgs(argv) {
   const out = { _: [] }
@@ -25,6 +25,7 @@ export function parseArgs(argv) {
 const USAGE = '用法: node cli.mjs <register|report-turn|send|directory> [--key value ...] [--json {...}] [--direct]\n' +
   '  report-turn --human-slug human-nika --bot-slug wx-nika --direction roundtrip --channel wechat --user-message "..." --bot-reply "..." [--turn-id ID] [--visibility envelope]\n' +
   '  send --from wx-nika --to human-nika --text "..." [--visibility envelope]\n' +
+  '  send --from wx-nika --request-id ID --lookup-only\n' +
   '  register --slug human-father [--runtime earth] [--name 爸爸]\n' +
   '  directory [--kind human] [--runtime earth] [--query 爸爸]\n' +
   '环境: PEERNODE_MCP_URL (默认 http://127.0.0.1:3892), PEERNODE_MCP_TOKEN (可选 Bearer)'

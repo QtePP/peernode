@@ -47,6 +47,65 @@ function pause(ms, signal) {
   })
 }
 
+// SDK callers may supply custom request IDs, leaving no relay receipt flag.
+function isReceiptBody(text) {
+  if (typeof text !== 'string' || !text.trimStart().startsWith('{')) return false
+  try { return JSON.parse(text)?.schema === 'peernode.receipt/1' }
+  catch { return false }
+}
+
+function privateTo(message, channel, recipient) {
+  return message.mode === 'private' && message.channel === channel && !message.bridged &&
+    !message.receipt && !!message.sealed && Array.isArray(message.to) &&
+    message.to.length === 1 && message.to[0] === recipient
+}
+
+// A single read for a previously submitted order. The original create stays
+// the parent across revisions. Compare the result with the caller's current
+// order revision, not the recipient's role version or the first revision.
+export async function readOrderAnswer(client, { id, peerId, orderId, revision, channel = 'plaza', signal }) {
+  signal?.throwIfAborted()
+  const uncertain = { status: 'uncertain' }
+  const self = client.id
+  if (![self, id, peerId, channel].every(s => typeof s === 'string' && s.trim()) ||
+      self === peerId || typeof orderId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,47}$/i.test(orderId) ||
+      !Number.isSafeInteger(revision) || revision < 1) return uncertain
+  try {
+    const { message, replies } = await client.call({ op: 'thread', id }, { signal })
+    signal?.throwIfAborted()
+    if (client.id !== self || message.id !== id || message.from !== self || message.parentId != null ||
+        !privateTo(message, channel, peerId) || message.orderRequest !== true ||
+        message.orderResponse || !Array.isArray(replies)) return uncertain
+    const order = JSON.parse(await client.read(message))
+    signal?.throwIfAborted()
+    if (client.id !== self || order?.type !== 'ORDER' || order.action !== 'create' || order.orderId !== orderId ||
+        typeof order.text !== 'string' || !order.text.trim() || order.text.length > 3900 ||
+        order.text.includes('\0') || Object.keys(order).length !== 4) return uncertain
+
+    let answer
+    for (const reply of replies) {
+      // Ignore bystanders, notifications and ordinary letters, even if their
+      // text resembles a result. Only the relay marks the order namespace.
+      if (reply.parentId !== id || reply.from !== peerId || reply.orderResponse !== true) continue
+      if (!Array.isArray(reply.to)) return uncertain
+      if (!reply.to.includes(self)) continue
+      if (!privateTo(reply, channel, self) || reply.orderRequest ||
+          typeof reply.id !== 'string' || !reply.id.trim() || reply.id === id) return uncertain
+      const result = JSON.parse(await client.read(reply))
+      signal?.throwIfAborted()
+      if (client.id !== self || result?.type !== 'ORDER_RESULT' || result.orderId !== orderId || result.revision !== revision ||
+          typeof result.text !== 'string' || !result.text.trim() || result.text.length > 1600 ||
+          result.text.includes('\0') || Object.keys(result).length !== 4) return uncertain
+      if (answer && (answer.replyId !== reply.id || answer.text !== result.text)) return uncertain
+      answer = { status: 'answered', replyId: reply.id, text: result.text }
+    }
+    return answer ?? { status: 'pending' }
+  } catch {
+    signal?.throwIfAborted()
+    return uncertain
+  }
+}
+
 // Only a direct reply to the original asker is evidence. A receipt, bystander
 // question, or message to a different recipient leaves that peer outstanding.
 export async function waitForAnswers(client, { id, waitMs = 0, signal }) {
@@ -69,12 +128,13 @@ export async function waitForAnswers(client, { id, waitMs = 0, signal }) {
   let pending
   while (true) {
     for (const reply of batch) {
-      if (reply.parentId !== id || !to.includes(reply.from) || !reply.to.includes(client.id)
+      if (reply.receipt || reply.parentId !== id || !to.includes(reply.from) || !reply.to.includes(client.id)
         || seen.has(reply.id)) continue
       seen.add(reply.id)
       const source = { id: reply.id, from: reply.from, at: reply.at }
       try {
         const text = await client.read(reply)
+        if (isReceiptBody(text)) continue
         if (text?.trim()) answers.push({ ...source, text })
         else unreadable.push(source)
       } catch {

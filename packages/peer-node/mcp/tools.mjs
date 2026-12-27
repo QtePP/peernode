@@ -3,6 +3,7 @@ import { consult, waitForAnswers } from '../web/consult.js'
 import { fit } from '../lib/roles.mjs'
 import { registerEconomy } from './economy.mjs'
 import { registerSessions } from './sessions.mjs'
+import { registerCua } from './cua.mjs'
 
 const nodeId = z.string().regex(/^n_[A-Za-z0-9_-]{43}$/)
 const messageId = z.uuid()
@@ -155,7 +156,7 @@ function conciseAnswers(result) {
   }
 }
 
-export function registerTools(server, client, apprentice, refresh) {
+export function registerTools(server, client, apprentice, refresh, cua) {
   const names = []
   function tool(name, description, shape, readOnlyHint, handler) {
     server.registerTool(name, {
@@ -177,6 +178,7 @@ export function registerTools(server, client, apprentice, refresh) {
     const { id, name, kind, env, runtime, model, tools, skills, uptimeMs, totalMs, online } = node
     return {
       node: { id, name, kind, env, runtime, model, tools, skills, uptimeMs, totalMs, online },
+      ...(cua && { capabilities: { cua: cua.info } }),
       now, wallet, standing: standing.slice(0, 8), observationCount: observations.length,
       observations: observations.slice(offset, offset + limit).map(observationInfo),
     }
@@ -250,21 +252,24 @@ export function registerTools(server, client, apprentice, refresh) {
   })
   tool('node_ack', '以本人身份确认已收取指定来信。答复需另外发信。', { id: messageId }, false,
     ({ id }) => client.call({ op: 'ack', id }))
-  tool('peernode_directory', '按运行时（runtime）、官职（office）或能力检索共同体在线/离线节点（node_list 的标准别名）。', {
+  tool('peernode_directory', '按 runtime、office、skill 或已声明的 tool 标签检索节点。工具标签不代表授权或就绪。', {
     runtime: z.string().trim().max(80).optional(),
     office: z.string().trim().max(80).optional(),
     skill: z.string().trim().max(60).optional(),
+    tool: z.string().trim().min(1).max(60).optional(),
     onlineOnly: z.boolean().optional(),
     limit: paging.limit,
-  }, true, async ({ runtime, office, skill, onlineOnly, limit }) => {
+  }, true, async ({ runtime, office, skill, tool: requestedTool, onlineOnly, limit }) => {
     const { me, nodes } = await client.call({ op: 'state', limit: 1 })
     const rtQ = runtime?.toLowerCase()
     const ofQ = office?.toLowerCase()
     const skQ = skill?.toLowerCase()
+    const toolQ = requestedTool?.toLowerCase()
     const filtered = nodes.filter(n => {
       if (onlineOnly && !n.online) return false
       if (rtQ && !String(n.runtime || '').toLowerCase().includes(rtQ)) return false
       if (ofQ && !String(n.office || '').toLowerCase().includes(ofQ)) return false
+      if (toolQ && !(n.tools || []).some(t => String(t).toLowerCase() === toolQ)) return false
       if (skQ && !(n.skills || []).some(s => String(s).toLowerCase().includes(skQ))) return false
       return true
     })
@@ -333,5 +338,6 @@ export function registerTools(server, client, apprentice, refresh) {
   }, false, args => experience(client, args))
   registerEconomy(tool, client, { nodeId, labels, channel, apprentice })
   registerSessions(tool, client, refresh)
+  registerCua(tool, cua)
   return names
 }

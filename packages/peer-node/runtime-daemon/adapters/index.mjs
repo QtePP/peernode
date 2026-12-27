@@ -5,6 +5,7 @@ import { createDshAdapter } from './dsh-adapter.mjs'
 import { createCodexAdapter } from './codex-adapter.mjs'
 import { createAcpAdapter } from './acp-adapter.mjs'
 import { createCustomCliAdapter } from './custom-cli-adapter.mjs'
+import { createHybridLocalAdapter } from './hybrid-local-adapter.mjs'
 
 export {
   createGeminiAdapter,
@@ -13,6 +14,7 @@ export {
   createCodexAdapter,
   createAcpAdapter,
   createCustomCliAdapter,
+  createHybridLocalAdapter,
 }
 
 export function createDefaultAdapterRegistry() {
@@ -23,4 +25,6 @@ export function createDefaultAdapterRegistry() {
     .register('codex', createCodexAdapter)
     .register('acp', createAcpAdapter)
     .register('custom-cli', createCustomCliAdapter)
+    .register('hybrid-local', createHybridLocalAdapter)
+    .register('hybrid', createHybridLocalAdapter)
 }

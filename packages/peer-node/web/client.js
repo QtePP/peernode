@@ -2,7 +2,8 @@ import { publicIdentity, signRequest, seal, unseal } from './identity.js'
 import { rankExperts } from './route.js'
 import { protocol, legacyProtocol, isOrderId, orderPrefix } from './protocol.js'
 
-export async function connect(baseUrl, identity, { session = crypto.randomUUID(), signal } = {}) {
+export async function connect(baseUrl, identity, { session = crypto.randomUUID(), signal, agentMail = false, attachWake } = {}) {
+  if (attachWake !== undefined && typeof attachWake !== 'function') throw Error('需要受信宿主提供唤醒适配器')
   const base = new URL(baseUrl)
   if (base.username || base.password || base.hash || base.search ||
       (base.protocol !== 'https:' && !(base.protocol === 'http:' &&
@@ -27,7 +28,7 @@ export async function connect(baseUrl, identity, { session = crypto.randomUUID()
       body = { ...presence, sealedObservation }
     }
     const signed = await signRequest(identity, info.serverId, { ...body, session })
-    const result = await request(endpoint, {
+    const result = await request(agentMail === true ? endpoint + '/runtime/agent-mail' : endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/jose' }, body: signed,
       signal: options.signal || AbortSignal.timeout(15000), keepalive: options.keepalive,
     })
@@ -45,8 +46,10 @@ export async function connect(baseUrl, identity, { session = crypto.randomUUID()
     return result
   }
 
-  function join(profile) {
-    return call({ ...profile, op: 'join', identity: publicIdentity(identity) })
+  async function join(profile) {
+    const registration = await call({ ...profile, op: 'join', identity: publicIdentity(identity) })
+    if (attachWake && (!profile?.checkOnly || registration.registered)) await install()
+    return registration
   }
 
   // Only the public cover travels in cleartext. Private messages have no cover.
@@ -136,7 +139,20 @@ export async function connect(baseUrl, identity, { session = crypto.randomUUID()
     return call({ op: 'sleep', token, checkpoint: snapshot, answer, usage })
   }
 
-  return { id: identity.id, info, call, join, send, sendOrder, read, session: sessionState, wake, sleep, defer }
+  const client = { id: identity.id, info, call, join, send, sendOrder, read, session: sessionState, wake, sleep, defer }
+  // The host is a local dependency. A remote announcement, profile or
+  // private message can never supply executable code or an adapter.
+  let registration
+  function install() {
+    if (!registration) registration = Promise.resolve().then(() => attachWake(client)).then(endpoint => {
+      if (!endpoint || typeof endpoint.close !== 'function') throw Error('唤醒适配器未成功挂载')
+      client.wakeEndpoint = endpoint
+      return endpoint
+    }).catch(error => { registration = undefined; throw error })
+    return registration
+  }
+  if (attachWake) await join({ checkOnly: true })
+  return client
 }
 
 async function request(url, init = {}) {

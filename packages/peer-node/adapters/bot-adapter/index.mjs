@@ -325,17 +325,47 @@ export async function runTurn(session, envelope, options = {}) {
     return { status: 'skipped_loop', skipped: true, reason: 'receipt_or_self_message', sessionKey: session.sessionKey }
   }
 
-  const dedupeKeys = [envelope.id, ...(envelope.requestId ? [`req:${envelope.requestId}`] : [])]
+  // A request ID is scoped by the receiving Bot and the authenticated sender.
+  // Keep the old store keys for existing non-CUA deliveries.
+  const scoped = options.cua && typeof options.authorizeCua === 'function'
+  const deliveryKey = (type, id) => scoped
+    ? JSON.stringify(['cua-v2', client?.info?.serverId, client?.id, session.sessionKey, envelope.from, type, id])
+    : type === 'request' ? `req:${id}` : id
+  const dedupeKeys = [deliveryKey('message', envelope.id),
+    ...(envelope.requestId ? [deliveryKey('request', envelope.requestId)] : [])]
 
   const execBody = async () => {
+    // A legacy cache entry cannot prove who owned it. Do not leak it or
+    // execute the same effect a second time during the version transition.
+    if (scoped && (store?.hasProcessed?.(envelope.id) ||
+        (envelope.requestId && store?.hasProcessed?.(`req:${envelope.requestId}`)))) {
+      return { status:'unconfirmed', reason:'unscoped_prior_request', duplicate:true, skipped:true }
+    }
     for (const key of dedupeKeys) {
       if (store?.hasProcessed?.(key)) return { ...store.getProcessed(key), duplicate: true }
     }
     const startedAt = Date.now()
     let toolCalls = 0
     const tools = client ? createStandardTools(client, envelope, () => { toolCalls += 1 }) : {}
+    // A private message can request help, but cannot confer desktop access.
+    // Only a local, explicitly configured host may supply both hooks.
+    let lifetime, usedDesktop = false
+    if (scoped) {
+      lifetime = new AbortController()
+      const extra = options.cua.forTurn({
+        client, session, envelope, authorize: options.authorizeCua,
+        signal: options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal,
+        onUse: () => { toolCalls += 1; usedDesktop = true },
+      })
+      Object.assign(tools, extra)
+    }
     const mountedToolCount = Object.keys(tools).length
-    const outcome = await executor({ session, envelope, tools })
+    let outcome
+    try { outcome = await executor({ session, envelope, tools }) }
+    finally { lifetime?.abort() }
+    if (usedDesktop && !String(outcome?.summary || outcome?.reply || '').trim()) {
+      outcome = { ...outcome, status: 'unconfirmed', summary: 'No independently checked desktop result.' }
+    }
     const durationMs = Math.max(0, Date.now() - startedAt)
 
     session.turns = (session.turns || 0) + 1

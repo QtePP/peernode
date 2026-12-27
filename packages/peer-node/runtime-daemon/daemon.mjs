@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url'
 import { connect } from '../web/client.js'
 import { createIdentity } from '../web/identity.js'
 import { loadIdentity } from '../lib/key-file.mjs'
+import { AdaptiveHeartbeatManager, DEFAULT_RELAY_LEASE_MS } from '../registry-heartbeat/heartbeat.mjs'
 import {
   DEFAULT_GEMINI_MODEL,
   createMemorySessionStore,
@@ -27,20 +28,102 @@ import {
   runTurn,
 } from './contract.mjs'
 import { createDefaultAdapterRegistry } from './adapters/index.mjs'
+import { restoreSignedWorker, signedWorkerSpec } from './signed-worker.mjs'
+import { getSharedBackendLimiter, LOCAL_BACKEND_DEFAULTS } from './adapters/hybrid-local-adapter.mjs'
 
 export const DEFAULT_DAEMON_PORT = 3893
 export const DEFAULT_RELAY_URL = 'http://127.0.0.1:3889'
 export const DEFAULT_REPORT_URL = 'http://127.0.0.1:3892'
 
-function createSemaphore(limit) {
+// Each connect() owns a distinct relay session. Inbox traffic does not extend
+// its lease. Renew on that same client even while polling or a turn is blocked.
+function createRelayPresence(client, slug, logger) {
+  const leaseMs = client.info?.leaseMs ?? DEFAULT_RELAY_LEASE_MS
+  const registrationStartedAt = Date.now()
+  let initialAt = null
+  let lastFailureAt = null
+  let releaseState = null
+  const heartbeat = new AdaptiveHeartbeatManager({
+    leaseMs,
+    baseBackoffMs: Math.max(1, Math.min(5_000, Math.floor(leaseMs / 6))),
+    sendHeartbeat: async () => {
+      // A local request start is a conservative bound, independent of relay clock skew.
+      const at = Date.now()
+      const ack = await client.call({ op: 'presence', status: 'online' }, {
+        signal: AbortSignal.timeout(Math.max(1, Math.min(5_000, Math.floor(leaseMs / 4)))),
+      })
+      if (ack?.ok === false || ack?.online !== true) throw new Error('Relay did not confirm presence')
+      if (heartbeat.consecutiveFailures) logger('presence_recovered', { slug })
+      return { at }
+    },
+    onError(error) {
+      lastFailureAt = Date.now()
+      // Never log arbitrary relay response bodies or credentials.
+      if (heartbeat.consecutiveFailures === 1) {
+        logger('presence_failed', { slug, status: Number.isInteger(error?.status) ? error.status : null })
+      }
+    },
+    sendOffline: async () => {
+      try {
+        const ack = await client.call({ op: 'presence', status: 'offline' }, { signal: AbortSignal.timeout(3_000) })
+        // online can remain true if the same identity has another active session.
+        if (ack?.ok === false || (typeof ack?.online !== 'boolean' && ack?.ok !== true)) {
+          throw new Error('Missing release acknowledgement')
+        }
+        releaseState = 'offline'
+      } catch {
+        releaseState = 'release_failed'
+        logger('presence_release_failed', { slug })
+      }
+    },
+  })
+  return {
+    start(registration) {
+      // registerBot already joins and announces presence. Do not double-send
+      // unless the initial lease is uncertain or registration itself was slow.
+      if (registration?.node?.online === true) initialAt = registrationStartedAt
+      heartbeat.start({ immediate: initialAt === null || Date.now() - initialAt >= leaseMs / 2 })
+    },
+    snapshot() {
+      const leaseExpiresAt = heartbeat.leaseExpiresAt ?? (initialAt === null ? null : initialAt + leaseMs)
+      let state = heartbeat.state
+      if (releaseState) state = releaseState
+      else if (leaseExpiresAt !== null && Date.now() >= leaseExpiresAt) state = 'expired'
+      else if (leaseExpiresAt === null && state === 'online') state = 'pending'
+      return {
+        state, leaseMs, leaseExpiresAt,
+        lastSuccessAt: heartbeat.lastSuccessAt ?? initialAt,
+        lastFailureAt,
+        consecutiveFailures: heartbeat.consecutiveFailures,
+        totalFailures: heartbeat.totalFailures,
+      }
+    },
+    stop() {
+      releaseState = 'releasing'
+      return heartbeat.stop()
+    },
+  }
+}
+
+function createSemaphore(limit, { maxQueue = Infinity } = {}) {
   let active = 0
   let maxObserved = 0
+  let rejected = 0
   const queue = []
   return {
+    get limit() { return limit },
     get active() { return active },
+    get queued() { return queue.length },
+    get rejected() { return rejected },
     get maxObserved() { return maxObserved },
     async run(fn) {
       if (active >= limit) {
+        if (queue.length >= maxQueue) {
+          rejected += 1
+          const err = new Error(`concurrency queue full (limit ${limit}, maxQueue ${maxQueue})`)
+          err.code = 'QUEUE_FULL'
+          throw err
+        }
         await new Promise(r => queue.push(r))
       }
       active += 1
@@ -108,6 +191,20 @@ function readJsonBody(req, maxBytes = 256 * 1024) {
   })
 }
 
+// Observed results[].status values: adapter outcome status passed through runTurn.
+// 'completed' = turn finished and reply produced; 'ok' = legacy default when an executor omits status;
+// 'blocked_by_privacy' = hybrid privacy=local_only turn could not be served locally and was not sent to cloud;
+// 'skipped_loop' / 'unconfirmed' = runTurn guards. A thrown executor error is not a result row: POST /dispatch returns HTTP 400 {ok:false,error}.
+export const DISPATCH_STATUS_ENUM = ['completed', 'ok', 'blocked_by_privacy', 'skipped_loop', 'unconfirmed']
+
+export const HYBRID_OPTION_KEYS = [
+  'localBackend', 'backend', 'localBaseUrl', 'localModel', 'localApiKey', 'localTimeoutMs', 'localHealthTimeoutMs',
+  'localMaxTokens', 'localTemperature', 'healthTtlMs', 'circuitFailureThreshold', 'circuitOpenMs',
+  'qcEnabled', 'qcMinScore', 'qcTimeoutMs', 'qcModel', 'fallbackOnQcFail', 'cloudTimeoutMs', 'cloudProbe',
+  'cloudBaseUrl', 'cloudModel', 'localMaxConcurrency', 'backendLabel', 'maxHistoryMessages',
+  'streamForTtft', 'privacy', 'localFallback',
+]
+
 export async function createRuntimeDaemon(config = {}) {
   const registry = config.registry || createDefaultAdapterRegistry()
   const relayUrl = config.relayUrl || process.env.PEERNODE_RELAY_URL || DEFAULT_RELAY_URL
@@ -122,24 +219,59 @@ export async function createRuntimeDaemon(config = {}) {
   const fetchImpl = config.fetchImpl || globalThis.fetch
   const logger = config.logger || (() => {})
 
-  const semaphore = createSemaphore(maxConcurrency)
+  const maxQueue = config.maxQueue !== undefined ? Math.max(0, Number(config.maxQueue)) : Infinity
+  const semaphore = createSemaphore(maxConcurrency, { maxQueue })
+  // Per-node concurrency caps (nodeSpec.maxNodeConcurrency, default config.maxNodeConcurrency,
+  // default = global maxConcurrency so existing deployments behave exactly as before).
+  const defaultNodeConcurrency = Math.max(1, Number(config.maxNodeConcurrency || maxConcurrency))
+  const localMaxConcurrencyDefault = Math.max(1, Number(config.localMaxConcurrency || 2))
   const nodes = new Map() // slug -> ManagedNode
+  const activating = new Map()
   const startedAt = Date.now()
   let pollTimer = null
   let server = null
   let closed = false
+  let closing = null
 
   async function activateNode(nodeSpec) {
+    if (closed) throw new Error('Runtime daemon is closed')
     if (!nodeSpec || !nodeSpec.slug) throw new Error('Node spec requires slug')
     const slug = String(nodeSpec.slug).trim()
-    if (nodes.has(slug)) {
+    if (nodes.has(slug) || activating.has(slug)) {
       throw new Error(`Node "${slug}" is already active`)
     }
-    const adapterName = String(nodeSpec.adapter || nodeSpec.runtime || 'gemini').toLowerCase()
+    // Concurrent activations must not overwrite a live session and leak its timer.
+    const pending = initializeNode(nodeSpec, slug)
+    activating.set(slug, pending)
+    try { return await pending } finally { activating.delete(slug) }
+  }
+
+  async function initializeNode(nodeSpec, slug) {
+    const restored = signedWorkerSpec(nodeSpec)
+      ? await restoreSignedWorker(nodeSpec, identitiesDir, relayUrl, connectImpl)
+      : null
+    const requestedAdapter = String(nodeSpec.adapter || nodeSpec.runtime || 'gemini').toLowerCase()
+    // Existing adapters may opt into hybrid local+cloud mode without changing defaults:
+    //   { "adapter": "freehand", "hybrid": true }  or  { "adapter": "hybrid-local" }
+    const hybridOptIn = nodeSpec.hybrid === true || nodeSpec.adapterOptions?.hybrid === true || nodeSpec.mode === 'hybrid'
+    const adapterName = hybridOptIn && !['hybrid', 'hybrid-local'].includes(requestedAdapter) ? 'hybrid-local' : requestedAdapter
+    const isHybrid = adapterName === 'hybrid' || adapterName === 'hybrid-local'
     const runtime = String(nodeSpec.runtime || adapterName).trim()
-    const name = String(nodeSpec.name || nodeSpec.displayName || slug).trim()
+    const name = String(restored?.registration.node.name || nodeSpec.name || nodeSpec.displayName || slug).trim()
     const model = nodeSpec.model || DEFAULT_GEMINI_MODEL
+    let localLimiter = null
+    const hybridOptions = {}
+    if (isHybrid) {
+      for (const key of HYBRID_OPTION_KEYS) {
+        if (nodeSpec[key] !== undefined) hybridOptions[key] = nodeSpec[key]
+      }
+      const backend = String(nodeSpec.adapterOptions?.localBackend || nodeSpec.localBackend || 'llama-server').toLowerCase()
+      const localBaseUrl = String(nodeSpec.adapterOptions?.localBaseUrl || nodeSpec.localBaseUrl || LOCAL_BACKEND_DEFAULTS[backend] || LOCAL_BACKEND_DEFAULTS['openai-compatible']).replace(/\/+$/, '')
+      localLimiter = getSharedBackendLimiter(`${backend}|${localBaseUrl}`, nodeSpec.localMaxConcurrency || nodeSpec.adapterOptions?.localMaxConcurrency || localMaxConcurrencyDefault)
+      hybridOptions.localLimiter = localLimiter
+    }
     const adapter = registry.create(adapterName, {
+      ...hybridOptions,
       ...(nodeSpec.adapterOptions || {}),
       runtime,
       model,
@@ -157,19 +289,36 @@ export async function createRuntimeDaemon(config = {}) {
     const identityFile = nodeSpec.identityFile
       ? resolve(nodeSpec.identityFile)
       : join(identitiesDir, `${slug}.json`)
-    const identity = nodeSpec.identity || await ensureIdentity(identityFile)
+    const identity = restored?.identity || nodeSpec.identity || await ensureIdentity(identityFile)
     const sessionStore = createMemorySessionStore()
+    const execute = adapter.createExecutor()
+    // A queued turn can outlive the receipt of its envelope or a relay lease.
+    // Recheck the binding after the session lock and before accepting its result.
+    const executor = restored ? async context => {
+      await restored.presence.verify()
+      const outcome = await execute(context)
+      await restored.presence.verify()
+      return outcome
+    } : execute
 
     let client = null
+    let presence = null
     let registration = null
     let plazaRegistration = null
     let lastSeq = Number(nodeSpec.startAfterSeq || 0)
 
-    if (nodeSpec.connectToRelay !== false && relayUrl) {
+    if (restored) {
+      client = restored.client
+      presence = restored.presence
+      registration = restored.registration
+    } else if (nodeSpec.connectToRelay !== false && relayUrl) {
       client = await connectImpl(nodeSpec.relayUrl || relayUrl, identity)
+      if (closed) throw new Error('Runtime daemon is closed')
+      presence = createRelayPresence(client, slug, logger)
       registration = await registerBot(client, {
         name,
         runtime,
+        ...(nodeSpec.env === 'cloud' ? { env: 'cloud' } : {}),
         model: adapter.model,
         office: nodeSpec.office,
         ownerPeerId: nodeSpec.ownerPeerId,
@@ -179,20 +328,29 @@ export async function createRuntimeDaemon(config = {}) {
         topics: nodeSpec.topics || [runtime],
         invite: nodeSpec.invite || config.invite || process.env.PEERNODE_INVITE,
         contacts: nodeSpec.contacts || config.contacts || [],
+      }).catch(async error => {
+        // join may already have granted this session a lease before a later step failed.
+        await presence.stop()
+        throw error
       })
+      if (!closed) presence.start(registration)
+    }
+    if (client) {
       // Advance cursor to current latest seq unless explicitly instructed to replay history
-      if (nodeSpec.replayExisting !== true && lastSeq === 0) {
+      if (!closed && nodeSpec.replayExisting !== true && lastSeq === 0) {
         try {
           const initial = await client.call({ op: 'inbox', limit: 20 })
           const msgs = initial?.messages || []
           if (msgs.length > 0) {
             lastSeq = Math.max(...msgs.map(m => Number(m.seq || 0)))
           }
-        } catch {}
+        } catch {
+          if (restored) throw Error('Cannot establish signed worker mailbox cursor')
+        }
       }
     }
 
-    if (reportUrl && nodeSpec.registerOnPlaza !== false) {
+    if (!closed && !restored && reportUrl && nodeSpec.registerOnPlaza !== false) {
       plazaRegistration = await registerOnReportService({
         reportUrl,
         reportToken,
@@ -205,6 +363,12 @@ export async function createRuntimeDaemon(config = {}) {
       })
     }
 
+    if (closed) {
+      await presence?.stop()
+      await adapter.close?.()
+      throw new Error('Runtime daemon is closed')
+    }
+    if (restored) presence.start()
     const managed = {
       slug,
       name,
@@ -215,19 +379,26 @@ export async function createRuntimeDaemon(config = {}) {
       identityFile,
       identity,
       adapter,
-      executor: adapter.createExecutor(),
+      executor,
       sessionStore,
       client,
       registration,
       plazaRegistration,
       lastSeq,
+      requestedAdapter,
+      isHybrid,
+      localLimiter,
+      nodeSemaphore: createSemaphore(Math.max(1, Number(nodeSpec.maxNodeConcurrency || defaultNodeConcurrency)), {
+        maxQueue: nodeSpec.maxQueue !== undefined ? Math.max(0, Number(nodeSpec.maxQueue)) : maxQueue,
+      }),
       inFlightIds: new Set(),
       activeTurns: 0,
       completedTurns: 0,
       failedTurns: 0,
       lastTurn: null,
       recentTurns: [],
-      online: Boolean(client),
+      presence,
+      get online() { return presence?.snapshot().state === 'online' },
       activatedAt: Date.now(),
     }
 
@@ -245,6 +416,14 @@ export async function createRuntimeDaemon(config = {}) {
 
     const turnStart = Date.now()
     try {
+      if (managed.presence?.mode === 'signed-worker') {
+        // Do not let a forwarded envelope redirect replies or acknowledgements.
+        if (rawMessage.mode !== 'private' || !rawMessage.from || rawMessage.from === managed.peerId ||
+            !Array.isArray(rawMessage.to) || rawMessage.to.length !== 1 || rawMessage.to[0] !== managed.peerId ||
+            (rawMessage.replyTo && rawMessage.replyTo !== rawMessage.from)) return null
+        if (!managed.presence.canReceive()) return null
+        if (rawMessage.text === undefined) await managed.presence.verify()
+      }
       let text = rawMessage.text
       if (text === undefined && rawMessage.mode !== 'public' && managed.client) {
         text = await managed.client.read(rawMessage)
@@ -270,7 +449,7 @@ export async function createRuntimeDaemon(config = {}) {
         store: managed.sessionStore,
       })
 
-      if (outcome.skipped) {
+      if (outcome.skipped || (outcome.duplicate && managed.presence?.mode === 'signed-worker')) {
         return outcome
       }
 
@@ -339,6 +518,7 @@ export async function createRuntimeDaemon(config = {}) {
     const dispatched = []
     await Promise.all([...nodes.values()].map(async managed => {
       if (!managed.client) return
+      if (managed.presence?.mode === 'signed-worker' && !managed.presence.canReceive()) return
       try {
         const res = await managed.client.call({ op: 'inbox', after: managed.lastSeq, limit: 50 })
         const messages = res?.messages || []
@@ -349,7 +529,12 @@ export async function createRuntimeDaemon(config = {}) {
           if (msg.from === managed.peerId) continue
           if (managed.inFlightIds.has(msg.id) || managed.sessionStore.hasProcessed(msg.id)) continue
           // Fire concurrently through the semaphore pool without blocking other nodes
-          const p = semaphore.run(() => processEnvelopeForNode(managed, msg))
+          const p = managed.nodeSemaphore.run(() => semaphore.run(() => processEnvelopeForNode(managed, msg)))
+            .catch(err => {
+              managed.failedTurns += 1
+              logger('turn_rejected', { slug: managed.slug, messageId: msg.id, error: err.message })
+              return { ok: false, error: err.message, messageId: msg.id }
+            })
           dispatched.push(p)
         }
       } catch (err) {
@@ -364,7 +549,10 @@ export async function createRuntimeDaemon(config = {}) {
    */
   async function dispatchParallel(tasks = []) {
     const batchStart = Date.now()
-    const results = await Promise.all(tasks.map(task => semaphore.run(async () => {
+    const results = await Promise.all(tasks.map(task => {
+      const target = nodes.get(task.slug)
+      if (!target) return Promise.reject(new Error(`Unknown active node "${task.slug}"`))
+      return target.nodeSemaphore.run(() => semaphore.run(async () => {
       const managed = nodes.get(task.slug)
       if (!managed) throw new Error(`Unknown active node "${task.slug}"`)
       const envelope = {
@@ -389,16 +577,32 @@ export async function createRuntimeDaemon(config = {}) {
           store: managed.sessionStore,
         })
         const turnEnd = Date.now()
+        const hybridReceipt = Array.isArray(outcome.artifacts)
+          ? outcome.artifacts.find(a => a && a.schema === 'peernode.hybrid-qc-receipt/1') || null
+          : null
+        // L4 review fields (workflow-spec v0.1 §6): actual_model, TTFT, usage, status.
+        const ttft = hybridReceipt ? (hybridReceipt.ttftMs ?? null) : null
         const record = {
           slug: managed.slug,
           peerId: managed.peerId,
           runtime: managed.runtime,
           model: managed.model,
           status: outcome.status,
+          actual_model: hybridReceipt ? (hybridReceipt.actual_model ?? null) : (managed.model ?? null),
+          actualModel: hybridReceipt ? (hybridReceipt.actual_model ?? null) : (managed.model ?? null),
+          executionPath: hybridReceipt?.executionPath ?? null,
+          fallbackReason: hybridReceipt?.fallbackReason ?? null,
+          ttftMs: ttft,
+          TTFT: ttft,
+          ttftSource: hybridReceipt?.ttftSource ?? null,
+          usage: hybridReceipt ? (hybridReceipt.usageTotal ?? null) : (outcome.metrics?.usage ?? null),
+          ...(hybridReceipt ? { usageBreakdown: hybridReceipt.usage, qcVerdict: hybridReceipt.qcVerdict ?? null, qcScore: hybridReceipt.qcScore ?? null, qcPass: hybridReceipt.qcPass ?? null } : {}),
           reply: outcome.reply,
           startedAt: turnStart,
           finishedAt: turnEnd,
           durationMs: turnEnd - turnStart,
+          ...(Array.isArray(outcome.artifacts) && outcome.artifacts.length ? { artifacts: outcome.artifacts } : {}),
+          ...(outcome.metrics ? { metrics: outcome.metrics } : {}),
         }
         managed.completedTurns += 1
         managed.lastTurn = record
@@ -406,33 +610,99 @@ export async function createRuntimeDaemon(config = {}) {
       } finally {
         managed.activeTurns = Math.max(0, managed.activeTurns - 1)
       }
-    })))
+      }))
+    }))
     const batchEnd = Date.now()
     return {
       ok: true,
       wallClockMs: batchEnd - batchStart,
       sumDurationMs: results.reduce((acc, r) => acc + r.durationMs, 0),
       maxObservedConcurrency: semaphore.maxObserved,
+      statusEnum: DISPATCH_STATUS_ENUM,
       results,
     }
   }
 
   function snapshotNodes() {
-    return [...nodes.values()].map(m => ({
-      slug: m.slug,
-      name: m.name,
-      peerId: m.peerId,
-      runtime: m.runtime,
-      adapter: m.adapterName,
-      model: m.model,
-      online: m.online,
-      lastSeq: m.lastSeq,
-      activeTurns: m.activeTurns,
-      completedTurns: m.completedTurns,
-      failedTurns: m.failedTurns,
-      lastTurn: m.lastTurn,
-      activatedAt: m.activatedAt,
+    return [...nodes.values()].map(m => {
+      const presence = m.presence?.snapshot() ?? null
+      return {
+        slug: m.slug,
+        name: m.name,
+        peerId: m.peerId,
+        runtime: m.runtime,
+        adapter: m.adapterName,
+        model: m.model,
+        online: presence?.state === 'online',
+        presence,
+        lastSeq: m.lastSeq,
+        activeTurns: m.activeTurns,
+        completedTurns: m.completedTurns,
+        failedTurns: m.failedTurns,
+        lastTurn: m.lastTurn,
+        activatedAt: m.activatedAt,
+        concurrency: { limit: m.nodeSemaphore.limit, active: m.nodeSemaphore.active, queued: m.nodeSemaphore.queued, maxObserved: m.nodeSemaphore.maxObserved, rejected: m.nodeSemaphore.rejected },
+        ...(m.isHybrid ? {
+          hybrid: true,
+          requestedAdapter: m.requestedAdapter,
+          localBackend: m.adapter.localBackend || null,
+          localBaseUrl: m.adapter.localBaseUrl || null,
+          circuit: m.adapter.circuitSnapshot?.() || null,
+          hybridStats: m.adapter.getStats?.() || null,
+        } : {}),
+      }
+    })
+  }
+
+  function aggregateHybridStats() {
+    const hybridNodes = [...nodes.values()].filter(m => m.isHybrid && typeof m.adapter.getStats === 'function')
+    const total = {
+      localAttempts: 0, localSuccess: 0, localTimeouts: 0, localErrors: 0, localHealthFailures: 0, circuitSkips: 0,
+      qcAttempts: 0, qcPass: 0, qcFail: 0, qcErrors: 0, cloudFallbacks: 0,
+      cloudFallbacksByReason: {},
+      localTokens: { prompt: 0, completion: 0, total: 0 },
+      cloudTokens: { prompt: 0, completion: 0, total: 0 },
+    }
+    let localLat = 0, localLatN = 0, qcLat = 0, qcLatN = 0
+    const perNode = {}
+    for (const m of hybridNodes) {
+      const st = m.adapter.getStats()
+      perNode[m.slug] = st
+      for (const k of ['localAttempts', 'localSuccess', 'localTimeouts', 'localErrors', 'localHealthFailures', 'circuitSkips', 'qcAttempts', 'qcPass', 'qcFail', 'qcErrors', 'cloudFallbacks']) total[k] += st[k] || 0
+      for (const [k, v] of Object.entries(st.cloudFallbacksByReason || {})) total.cloudFallbacksByReason[k] = (total.cloudFallbacksByReason[k] || 0) + v
+      for (const side of ['localTokens', 'cloudTokens']) for (const k of ['prompt', 'completion', 'total']) total[side][k] += st[side]?.[k] || 0
+      if (st.localLatencyCount) { localLat += st.localLatencyTotalMs; localLatN += st.localLatencyCount }
+      if (st.qcLatencyCount) { qcLat += st.qcLatencyTotalMs; qcLatN += st.qcLatencyCount }
+    }
+    total.avgLocalLatencyMs = localLatN ? Math.round(localLat / localLatN) : null
+    total.avgQcLatencyMs = qcLatN ? Math.round(qcLat / qcLatN) : null
+    return { hybridNodeCount: hybridNodes.length, total, perNode }
+  }
+
+  async function hybridHealthSnapshot({ probe = true } = {}) {
+    const out = []
+    await Promise.all([...nodes.values()].filter(m => m.isHybrid).map(async m => {
+      let health = null
+      if (probe && typeof m.adapter.healthCheck === 'function') {
+        try { health = await m.adapter.healthCheck() } catch (err) { health = { ok: false, error: err.message } }
+      }
+      out.push({
+        slug: m.slug,
+        localBackend: m.adapter.localBackend || null,
+        localBaseUrl: m.adapter.localBaseUrl || null,
+        health,
+        circuit: m.adapter.circuitSnapshot?.() || null,
+        concurrency: { limit: m.nodeSemaphore.limit, active: m.nodeSemaphore.active, queued: m.nodeSemaphore.queued, maxObserved: m.nodeSemaphore.maxObserved },
+      })
     }))
+    return out.sort((a, b) => a.slug.localeCompare(b.slug))
+  }
+
+  function concurrencySnapshot() {
+    return {
+      global: { limit: maxConcurrency, active: semaphore.active, queued: semaphore.queued, maxObserved: semaphore.maxObserved, rejected: semaphore.rejected, maxQueue: Number.isFinite(maxQueue) ? maxQueue : null },
+      perNode: Object.fromEntries([...nodes.values()].map(m => [m.slug, { limit: m.nodeSemaphore.limit, active: m.nodeSemaphore.active, queued: m.nodeSemaphore.queued, maxObserved: m.nodeSemaphore.maxObserved, rejected: m.nodeSemaphore.rejected }])),
+    }
   }
 
   async function startHttpServer() {
@@ -445,16 +715,36 @@ export async function createRuntimeDaemon(config = {}) {
       }
       try {
         if (req.method === 'GET' && url.pathname === '/health') {
+          const tracked = [...nodes.values()].filter(m => m.presence)
+          const online = tracked.filter(m => m.online).length
           return json(200, {
             ok: true,
             service: 'peernode-runtime-daemon',
             uptimeMs: Date.now() - startedAt,
             relayUrl,
             nodeCount: nodes.size,
+            relayPresence: { tracked: tracked.length, online, unhealthy: tracked.length - online },
             activeTurns: semaphore.active,
             maxConcurrency,
             maxObservedConcurrency: semaphore.maxObserved,
             adapters: registry.list(),
+            port: server?.address()?.port ?? null,
+            role: (server?.address()?.port ?? null) === DEFAULT_DAEMON_PORT ? 'production' : 'canary',
+            concurrency: concurrencySnapshot(),
+            hybridNodes: await hybridHealthSnapshot({ probe: url.searchParams.get('probe') !== '0' }),
+            hybridStats: aggregateHybridStats().total,
+          })
+        }
+        if (req.method === 'GET' && url.pathname === '/metrics') {
+          const agg = aggregateHybridStats()
+          return json(200, {
+            ok: true,
+            service: 'peernode-runtime-daemon',
+            uptimeMs: Date.now() - startedAt,
+            port: server?.address()?.port ?? null,
+            concurrency: concurrencySnapshot(),
+            hybrid: agg,
+            nodes: [...nodes.values()].map(m => ({ slug: m.slug, adapter: m.adapterName, completedTurns: m.completedTurns, failedTurns: m.failedTurns, activeTurns: m.activeTurns })),
           })
         }
         if (req.method === 'GET' && url.pathname === '/nodes') {
@@ -499,13 +789,38 @@ export async function createRuntimeDaemon(config = {}) {
     return server
   }
 
-  // Activate all initial nodes in parallel!
-  const initialSpecs = Array.isArray(config.nodes) ? config.nodes : []
-  if (initialSpecs.length > 0) {
-    await Promise.all(initialSpecs.map(spec => activateNode(spec)))
+  function close() {
+    if (closing) return closing
+    closed = true
+    if (pollTimer) clearInterval(pollTimer)
+    closing = Promise.all([
+      Promise.allSettled([...activating.values()]),
+      ...[...nodes.values()].map(async m => {
+        await m.presence?.stop()
+        try { await m.adapter.close?.() } catch {}
+      }),
+      server?.listening ? new Promise(r => server.close(r)) : null,
+    ]).then(() => {})
+    return closing
   }
 
-  await startHttpServer()
+  try {
+    const initialSpecs = Array.isArray(config.nodes) ? config.nodes : []
+    // An optional entry with a malformed, duplicate slug must not reserve the
+    // activation slot of an ordinary runtime.
+    const ordered = [...initialSpecs.filter(spec => !signedWorkerSpec(spec)), ...initialSpecs.filter(signedWorkerSpec)]
+    await Promise.all(ordered.map(async spec => {
+      try { await activateNode(spec) } catch (error) {
+        if (!signedWorkerSpec(spec)) throw error
+        // A stale optional VM binding must not roll back unrelated runtimes.
+        logger('signed_worker_rejected', {slug:'paymentgo-grokbuild'})
+      }
+    }))
+    await startHttpServer()
+  } catch (error) {
+    await close()
+    throw error
+  }
 
   if (config.autoPoll !== false) {
     let polling = false
@@ -527,16 +842,7 @@ export async function createRuntimeDaemon(config = {}) {
     snapshotNodes,
     get port() { return server?.address()?.port ?? null },
     get url() { return server ? `http://${host}:${server.address().port}` : null },
-    async close() {
-      closed = true
-      if (pollTimer) clearInterval(pollTimer)
-      for (const m of nodes.values()) {
-        try { await m.adapter.close?.() } catch {}
-      }
-      if (server) {
-        await new Promise(r => server.close(r))
-      }
-    },
+    close,
   }
 }
 
