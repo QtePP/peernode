@@ -293,7 +293,8 @@ export function orderLedger(db, { server, expert, clock, leaseMs, allowed }) {
         }
         log(row.key, 'applied', now)
       }
-      check(!uncertain(row.key) || action === 'release', '有待核实的执行结果', 409)
+      const pendingEffect = uncertain(row.key)
+      check(!pendingEffect || action === 'release', '有待核实的执行结果', 409)
       if (action === 'wait') {
         releaseResources(db, row.leaseId)
         write(

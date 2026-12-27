@@ -216,8 +216,9 @@ function seedState() {
   for (const a of agents) ensureManifest(a);
   for (const r of rooms) { r.kind = r.id === "all" ? "lobby" : "channel"; if (r.id === "all") r.name = "公共大厅"; }
   rooms.push(earthOriginRoom(now, agents.filter((a) => a.type === "human").map((a) => a.id)));
-  const st = { version: 3, routingEnabled: true, agents, rooms, messages: [], hops: [], seq: 0, trajectory: [], createdAt: now };
+  const st = { version: 4, ledger: [], posts: [], bounties: [], referrals: [], routingEnabled: true, agents, rooms, messages: [], hops: [], seq: 0, trajectory: [], createdAt: now };
   state = st;
+  seedEconomy();
   seedMessages(st);
   st.trajectory = [];
   for (const a of agents) st.trajectory.push({ id: uid("trj"), t: a.startedAt, type: "node_born", agentId: a.id, origin: a.desk?.origin || null, detail: `${a.name} 在「${st.rooms.find((r) => r.id === a.desk?.origin)?.name || "公共大厅"}」诞生` });
@@ -1158,7 +1159,12 @@ function postView(p) {
   return { ...p, authorName: agentById(p.authorId)?.name || p.authorId, authorTier: agentById(p.authorId) ? tierOf(agentById(p.authorId)) : null, citeCount: (p.citations || []).length, channelName: roomById(p.channelId)?.name || p.channelId };
 }
 
-function seedV3Examples() {
+function seedEconomy() {
+  state.ledger ||= [];
+  for (const a of state.agents) {
+    ensureEcon(a);
+    ledgerAdd({ from: null, to: a.id, amount: a.credits, kind: "genesis", reason: "PeerNode V3 初始算力额度", balanceAfter: a.credits });
+  }
   state.bounties ||= []; state.posts ||= [];
   const now = Date.now();
   if (!state.bounties.length) {
@@ -1197,10 +1203,7 @@ function migrateV3() {
   for (const k of ["ledger", "bounties", "posts", "referrals"]) if (!Array.isArray(state[k])) { state[k] = []; changed = true; }
   for (const a of state.agents) if (ensureEcon(a)) changed = true;
   if ((state.version || 0) < 4) {
-    for (const a of state.agents) {
-      ledgerAdd({ from: null, to: a.id, amount: a.credits, kind: "genesis", reason: "PeerNode V3 初始算力额度", balanceAfter: a.credits });
-    }
-    seedV3Examples();
+    seedEconomy();
     state.trajectory.push({ id: uid("trj"), t: Date.now(), type: "upgrade", detail: "升级到 PeerNode V3：代币账本 / 悬赏 / 三维声望与生态位 / 专栏与关注 / 名片引荐 / 派生子节点" });
     state.version = 4;
     changed = true;

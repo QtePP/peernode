@@ -253,14 +253,12 @@ export function openOrderDesk({
     return ledger.resolve(command, id, attempt, state)
   }
   function snapshot() {
-    const orders = ledger.list()
-    const resources = ledger.resources()
-    const formations = ledger.formations(orders)
+    const snap = ledger.snapshot()
+    const formations = ledger.formations(snap.orders)
     return {
       schema: 'peernode.orders/1',
       expert: field(name, '显示名', 60, true),
-      orders,
-      resources,
+      ...snap,
       ...(formations.length ? { formations } : {}),
     }
   }
