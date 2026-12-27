@@ -19,13 +19,34 @@ const declarations = {
     ['messageId','role','task'], ['toSid']],
   peernode_create_bot: ['按稳定请求编号请求创建独立原生子会话，指定任务、角色和模板。',
     ['requestId','task','role','promptRef']],
-  peernode_team: ['先列出原生团队。邀请时指定 teamId、memberSid、requestId，回应时指定 invitationId。',
-    ['action'], ['teamId','memberSid','requestId','invitationId']],
+  peernode_team: ['先列出原生团队。邀请时指定 teamId、memberSid、requestId，多人须列出含本人的 memberSids。回应时指定 invitationId。',
+    ['action'], ['teamId','memberSid','memberSids','requestId','invitationId']],
 }
+
+// Register a tool once. An already mounted implementation must explicitly
+// delegate to the core contract; name equality never implies compatibility.
+export function planBotTools(registeredNames = [], { coreToolOwnership = 'core' } = {}) {
+  check(Array.isArray(registeredNames) && registeredNames.every(n => typeof n === 'string' && n),
+    '需要当前步骤的已注册工具名')
+  check(['core','plugin'].includes(coreToolOwnership), '需要指定唯一的同名工具提供方')
+  const occupied = new Set(registeredNames)
+  const names = Object.keys(declarations)
+  const shared = ['peernode_directory','peernode_team']
+  const reserved = coreToolOwnership === 'plugin' ? shared : []
+  return {
+    coreToolOwnership, reserved,
+    register: names.filter(n => !occupied.has(n) && !reserved.includes(n)),
+    conflicts: names.filter(n => occupied.has(n)),
+    external: [...occupied].filter(n => !Object.hasOwn(declarations,n)),
+  }
+}
+
 function definition(name, actions) {
   const [description, required = [], optional = []] = declarations[name]
   const properties = Object.fromEntries([...required,...optional].map(k => [k, { type:'string' }]))
   if (properties.kind) properties.kind.enum = ['progress','experience','lesson']
+  if (properties.memberSids) properties.memberSids = { type:'array', items:{type:'string'},
+    minItems:2, maxItems:64, uniqueItems:true }
   if (properties.action) properties.action.enum = actions ? ['list','invite','accept','decline','leave','withdraw'] : ['list']
   return { name, description, inputSchema: { type:'object', properties, required:[...required], additionalProperties:false } }
 }
@@ -35,8 +56,24 @@ export function attachToolHost(core, hooks) {
   return core
 }
 
+// Consent to a local roster is independent of a job or command grant.
+// This is a host boundary, not a model-selectable identity or callback.
+export function decideMembership({core,sid,input,authorize}) {
+  const host=hosts.get(core)
+  check(host&&typeof authorize==='function','缺少队籍宿主',403)
+  const user=core.restore(sid)
+  const offer=input.action==='invite'?null:core.teams(sid).offers.find(i=>i.id===input.invitationId&&i.current)
+  const roster=input.action==='invite'?(input.memberSids??[sid,input.memberSid]):offer?.memberSids
+  check(Array.isArray(roster)&&roster.includes(sid),'无法核实成员清单',409)
+  const members=Object.freeze([...roster])
+  const accepted=host.rosterPin(members,true)
+  const request=Object.freeze({...input,...(input.memberSids?{memberSids:members}:{})})
+  check(authorize(Object.freeze({sid,members,request,rosterPin:accepted}))===true,'未授权本次队籍操作',403)
+  return {...host.teamAction(sid,user.revision,request,accepted,true),grantsChannel:false,grantsExecution:false}
+}
+
 export function createBotTools({ core, sid, revision, serverId, address, taskId, templates,
-  mailbox, authorize, createChild, resolveChild, nativeTeam, available }) {
+  mailbox, authorize, createChild, resolveChild, nativeTeam, available, registeredNames = [], coreToolOwnership = 'core' }) {
   const host = hosts.get(core)
   check(host && (taskId === undefined || identifier(taskId)), '需要受信的任务宿主')
   const { db, clock, validateProfile, teamAction, identify } = host
@@ -59,14 +96,19 @@ export function createBotTools({ core, sid, revision, serverId, address, taskId,
     checkMailbox()
     names.push('peernode_directory','peernode_dispatch','peernode_forward')
   }
-  const visible = () => names.filter(name => !available || available(name) === true)
+  const plan = () => planBotTools(typeof registeredNames === 'function' ? registeredNames() : registeredNames,
+    { coreToolOwnership })
+  const visible = () => {
+    const { register } = plan()
+    return names.filter(name => register.includes(name) && (!available || available(name) === true))
+  }
   const canUse = name => {
     current()
     check(visible().includes(name), '工具未在本轮开放', 403)
   }
-  async function approve(name, input) {
+  async function approve(name, input, team) {
     canUse(name)
-    check(actions && await authorize(Object.freeze({ action: name, sid, taskId, revision, input })) === true,
+    check(actions && await authorize(Object.freeze({ action: name, sid, taskId, revision, input, team })) === true,
       '操作未获本次授权', 403)
     canUse(name)
   }
@@ -103,6 +145,7 @@ export function createBotTools({ core, sid, revision, serverId, address, taskId,
     canUse('peernode_create_bot')
     if (!source) return { requestId, sid:prior?.childSid ?? null, status:'unconfirmed', duplicate:!!prior }
     check(source.requestId === requestId && source.parentSid === sid &&
+      (source.parentSessionId === undefined || source.parentSessionId === target.context.sessionId) &&
       source.verified === true && !source.archived && Number.isSafeInteger(source.created),
     '未核实原生派生关系', 409)
     const { runtime, workspace, sessionId, created } = source
@@ -124,7 +167,7 @@ export function createBotTools({ core, sid, revision, serverId, address, taskId,
         host.assign(childSid, { role, task, promptRef }, saved.revision)
       if (source.address) {
         check(source.serverId === serverId && source.address !== address, '子任务需要自己的签名地址')
-        core.observeAddress(childSid, { address:source.address, serverId })
+        core.observeAddress(childSid, { address:source.address, serverId, issuerAddress:source.issuerAddress })
       }
       const status = db.prepare(`UPDATE bot_creations SET childSid=? WHERE sid=? AND requestId=?
         AND (childSid IS NULL OR childSid=?)`).run(childSid,sid,requestId,childSid)
@@ -139,7 +182,8 @@ export function createBotTools({ core, sid, revision, serverId, address, taskId,
   async function call(name, args = {}) {
     canUse(name)
     check(args && Object.getPrototypeOf(args) === Object.prototype, '参数无效')
-    const input = Object.freeze({ ...args })
+    const input = Object.freeze({ ...args, ...(Array.isArray(args.memberSids)
+      ? { memberSids:Object.freeze([...args.memberSids]) } : {}) })
     switch (name) {
       case 'peernode_self':
         exact(input, [])
@@ -160,17 +204,28 @@ export function createBotTools({ core, sid, revision, serverId, address, taskId,
           exact(input,['action'])
           return core.teams(sid)
         }
-        await approve(name,input)
+        const existing = input.action === 'invite' ? null :
+          core.teams(sid).offers.find(o => o.id === input.invitationId && o.current)
+        if (input.action !== 'invite') check(existing, '邀请不存在或已过期', 409)
+        const intended = existing?.memberSids ?? input.memberSids ?? [sid,input.memberSid]
+        check(Array.isArray(intended) && intended.includes(sid), '成员清单无效')
+        const team = Object.freeze({ teamId:existing?.teamId ?? input.teamId, rosterPin:host.rosterPin(intended),
+          leadSid:existing?.lead ?? sid, memberSids:Object.freeze([...intended]) })
+        await approve(name,input,team)
         if (input.action === 'invite' && nativeTeam) {
           const other = core.get(input.memberSid)
           if (other?.runtime === target.context.runtime && ['codex','dsh'].includes(other.runtime)) {
-            const found = await nativeTeam({ sid, memberSid:other.sid, runtime:other.runtime })
+            const found = await nativeTeam({ sid, memberSid:other.sid, runtime:other.runtime, memberSids:team.memberSids })
             canUse(name)
-            if (found?.status === 'existing') return { status:'existing', source:other.runtime, teamId:found.teamId }
+            if (found?.status === 'existing') {
+              check(identifier(found.teamId) && (intended.length === 2 ||
+                intended.every(id=>found.memberSids?.includes(id))), '原生团队未覆盖全部成员', 409)
+              return { status:'existing', source:other.runtime, teamId:found.teamId }
+            }
             check(found?.status === 'unavailable', '原生团队状态待核对', 409)
           }
         }
-        return teamAction(sid, revision, input)
+        return teamAction(sid, revision, input, team.rosterPin)
       }
       case 'peernode_directory':
         exact(input, [])
@@ -196,6 +251,7 @@ export function createBotTools({ core, sid, revision, serverId, address, taskId,
     }
   }
   return Object.freeze({
+    get conflicts() { current(); return plan().conflicts },
     get names() { current(); return visible() },
     get definitions() { current(); return visible().map(name => definition(name,actions)) },
     prompt() {

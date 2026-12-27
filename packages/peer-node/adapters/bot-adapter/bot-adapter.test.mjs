@@ -41,7 +41,7 @@ test('Entry A: 1:1 DM -> registerBot (runtime & v1 compat) -> resolveSession -> 
 
     // 1. registerBot with runtime='earth' (human) and runtime='codex' (bot) + office + ownerPeerId
     const hReg = await registerBot(human, {
-      name: '尼卡', kind: 'human', runtime: 'earth', office: '总执政官',
+      name: '示例人类', kind: 'human', runtime: 'earth', office: '总执政官',
     })
     assert.equal(hReg.runtime, 'earth')
     assert.equal(hReg.office, '总执政官')
@@ -208,7 +208,7 @@ test('Entry B & Negative Cases: # 全体大厅 triage -> 1:1 DM -> runTurn -> em
     const offlineSecBot = await connect(url, await createIdentity(), { session: 'sec' })
     const unrelatedBot = await connect(url, await createIdentity(), { session: 'unrelated' })
 
-    const hReg = await registerBot(human, { name: '尼卡', kind: 'human', runtime: 'earth', office: '总执政官' })
+    const hReg = await registerBot(human, { name: '示例人类', kind: 'human', runtime: 'earth', office: '总执政官' })
     await registerBot(triageBot, { name: '大厅分拣官', runtime: 'freehand', office: '总调度官' })
     const fbReg = await registerBot(fallbackBot, { name: '兜底值班官', runtime: 'grok-bot', office: '信使官' })
     const engReg = await registerBot(engBot, {
@@ -336,7 +336,7 @@ test('Entry C: Subscribed public channel + E2EE DM owner fallback both close wit
     const fallbackBot = await connect(url, await createIdentity(), { session: 'fallback' })
     const engBot = await connect(url, await createIdentity(), { session: 'eng' })
 
-    const hReg = await registerBot(human, { name: '尼卡', kind: 'human', runtime: 'earth', office: '总执政官' })
+    const hReg = await registerBot(human, { name: '示例人类', kind: 'human', runtime: 'earth', office: '总执政官' })
     await registerBot(triageBot, { name: '调度节点', runtime: 'freehand', office: '总调度官' })
     const fbReg = await registerBot(fallbackBot, { name: '兜底节点', runtime: 'grok-bot', office: '信使官' })
     const engReg = await registerBot(engBot, {
@@ -392,7 +392,7 @@ test('Regression: emitReceipt and restarted plaza triage are idempotent across t
     const fallbackBot = await connect(url, await createIdentity(), { session: 'fallback' })
     const engBot = await connect(url, await createIdentity(), { session: 'eng' })
 
-    const hReg = await registerBot(human, { name: '尼卡', kind: 'human', runtime: 'earth', office: '总执政官' })
+    const hReg = await registerBot(human, { name: '示例人类', kind: 'human', runtime: 'earth', office: '总执政官' })
     const fbReg = await registerBot(fallbackBot, { name: '值班官', runtime: 'freehand', office: '值班官' })
     const engReg = await registerBot(engBot, {
       name: '工程官', runtime: 'codex', office: '工程官',

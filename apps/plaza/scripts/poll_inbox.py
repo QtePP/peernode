@@ -23,7 +23,14 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def load_token():
@@ -34,7 +41,7 @@ def load_token():
     try:
         with open(p, encoding="utf-8") as f:
             return f.read().strip()
-    except OSError:
+    except FileNotFoundError:
         return ""
 
 
@@ -45,7 +52,9 @@ def request(base, path, token, method="GET", body=None, timeout=10):
     req.add_header("Content-Type", "application/json")
     if token:
         req.add_header("Authorization", "Bearer " + token)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    opener = _NO_PROXY_OPENER.open if host in _LOOPBACK_HOSTS else urllib.request.urlopen
+    with opener(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -71,7 +80,7 @@ def probe_environment():
     import platform
     import shutil
     import socket
-    candidates = ["codex", "dsh", "node", "python3", "git", "npm", "pnpm", "uv", "docker"]
+    candidates = ["codex", "dsh", "node", "python3", "python", "py", "git", "npm", "pnpm", "uv", "docker"]
     cli = [c for c in candidates if shutil.which(c)]
     return {
         "hostname": socket.gethostname(),
@@ -90,8 +99,7 @@ def report_self(base, agent, token, as_json=False):
     """上报一次心跳，并取回 / 打印自己的 selfContext。"""
     env = probe_environment()
     try:
-        request(base, f"/api/a2a/nodes/{agent}/heartbeat", token, "POST", env)
-        self_ = request(base, f"/api/a2a/nodes/{agent}/self", token).get("self", {})
+        self_ = request(base, f"/api/a2a/nodes/{agent}/heartbeat", token, "POST", env)["self"]
     except Exception as e:  # noqa: BLE001
         print(f"自我感知上报失败: {e}", file=sys.stderr)
         return None
@@ -150,19 +158,25 @@ def main():
             time.sleep(max(args.interval, 3))
             continue
         items = data.get("items", [])
-        if items and not args.ack and data.get("cursor") is not None:
-            since = str(data["cursor"])  # 未确认时用游标避免重复打印
+
         for it in items:
             if args.json:
                 print(json.dumps(it, ensure_ascii=False))
             else:
                 show(it)
         sys.stdout.flush()
-        if items and args.ack:
+        pending = [it["hopId"] for it in items if not it["acked"]] if args.ack else []
+        if pending:
             try:
-                request(args.url, f"/api/a2a/inbox/{agent}/ack", token, "POST", {"hopIds": [it["hopId"] for it in items]})
-            except Exception as e:  # noqa: BLE001
+                request(args.url, f"/api/a2a/inbox/{agent}/ack", token, "POST", {"hopIds": pending})
+            except (urllib.error.URLError, OSError, ValueError) as e:
                 print(f"确认失败: {e}", file=sys.stderr)
+                if args.once:
+                    sys.exit(1)
+                time.sleep(max(args.interval, 3))
+                continue
+        if items and (not args.ack or args.include_acked) and data.get("cursor") is not None:
+            since = str(data["cursor"])
         if args.once:
             break
         if not args.no_self and time.time() - last_beat >= 60:

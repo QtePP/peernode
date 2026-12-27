@@ -20,7 +20,11 @@
     "./wake-host": "./lib/wake-host.mjs",
     "./wake-relay": "./lib/wake-relay.mjs",
     "./wake-provider": "./lib/wake-provider.mjs",
-    "./triage": "./adapters/bot-adapter/triage.mjs"
+    "./triage": "./adapters/bot-adapter/triage.mjs",
+    "./codex-creation": "./adapters/codex/creation.mjs",
+    "./codex-hive": "./adapters/codex/hive.mjs",
+    "./participation": "./lib/participation.mjs",
+    "./codex-identity": "./adapters/codex/identity.mjs"
   },
   "engines": {
     "node": ">=24"

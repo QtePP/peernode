@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { onShutdownSignals } from '../lib/win-exec.mjs'
 import { peerEnv } from '../lib/env.mjs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -56,6 +57,7 @@ async function run() {
   async function release() {
     if (stopped) return
     stopped = true
+    offSignals()
     clearInterval(timer)
     await Promise.allSettled([renewing, refreshing, cua?.close()])
     await presence('offline').catch(() => console.error('PeerNode 将在心跳到期后离线。'))
@@ -63,8 +65,8 @@ async function run() {
   server.server.onclose = release
   const close = () => server.close().catch(release)
   process.stdin.once('end', close)
-  process.once('SIGTERM', close)
-  process.once('SIGINT', close)
+  process.stdin.once('close', close)
+  const offSignals = onShutdownSignals(close)
   try {
     await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 256 * 1024 }))
   } catch (error) {

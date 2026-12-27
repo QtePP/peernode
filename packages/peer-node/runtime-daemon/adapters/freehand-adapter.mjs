@@ -1,11 +1,13 @@
 // Freehand RuntimeAdapter for PeerNode.
-// Matches /Users/apple/.freehand/peernode/ conventions and natively routes through
+// Matches the local ~/.freehand/peernode/ conventions and natively routes through
 // the user's Gemini NEON gateway (https://gateway.leonhart-he.online/v1) in both:
 //   - mode: 'gateway' (direct Gemini NEON gateway execution with Freehand runtime identity)
 //   - mode: 'cli' (spawns freehand CLI with GEMINI_NEON_GATEWAY_API_KEY / FREEHAND_LEONHART_API_KEY / OPENAI_* env pass-through)
 //   - mode: 'auto' (uses CLI if preferCli && binary exists, otherwise Gemini NEON gateway)
 import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_TIMEOUT_MS,
@@ -16,7 +18,7 @@ import {
   resolveGeminiGatewayConfig,
 } from '../contract.mjs'
 
-export const DEFAULT_FREEHAND_BIN = '/Users/apple/.local/bin/freehand'
+export const DEFAULT_FREEHAND_BIN = process.env.FREEHAND_BIN || join(homedir(), '.local', 'bin', 'freehand')
 
 function isExecutable(filePath) {
   try { accessSync(filePath, constants.X_OK); return true } catch { return false }

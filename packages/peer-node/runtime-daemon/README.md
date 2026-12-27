@@ -4,7 +4,7 @@ Pluggable local multi-runtime, multi-node parallel Agent Adapter Daemon for Peer
 
 ## Supported Adapters (`adapters/`)
 1. **`gemini`** (Primary / First-class): OpenAI-compatible Gemini NEON gateway (`GEMINI_GATEWAY_BASE_URL=https://gateway.leonhart-he.online/v1`, `GEMINI_NEON_GATEWAY_API_KEY`, default verified model `gemini-neon-task`) + optional local `gemini` CLI mode.
-2. **`freehand`**: Bridges Freehand runtime (`/Users/apple/.local/bin/freehand` or Gemini NEON gateway mode) with automatic `GEMINI_NEON_GATEWAY_API_KEY` / `FREEHAND_LEONHART_API_KEY` / `OPENAI_*` env pass-through.
+2. **`freehand`**: Bridges Freehand runtime (`~/.local/bin/freehand` or Gemini NEON gateway mode) with automatic `GEMINI_NEON_GATEWAY_API_KEY` / `FREEHAND_LEONHART_API_KEY` / `OPENAI_*` env pass-through.
 3. **`dsh`**: Pluggable DeepSeek Harness adapter (Gemini NEON gateway mode by default, or explicit external CLI command with Gemini env pass-through; refuses deprecated `grok-pro`).
 4. **`codex`**: Wraps non-interactive `codex exec` with per-session context.
 5. **`acp`**: Generic **ACP (Agent Client Protocol) / JSON-RPC 2.0 over stdio** adapter (`initialize` → `session/new` → `session/prompt`).

@@ -1,7 +1,8 @@
 import { channelFor, check, field, page, peer, tags } from './store.mjs'
 import { validateSealed } from '../web/identity.js'
 import { exchangeCards, known } from './cards.mjs'
-import {createHash} from 'node:crypto'
+import { createHash } from 'node:crypto'
+import { messageFlags } from './role-evidence.mjs'
 
 function deliveries(db, id) {
   return db.prepare('SELECT target,ackedAt FROM delivery WHERE message=? ORDER BY rowid').all(id)
@@ -35,10 +36,7 @@ function project(db, viewer, row) {
   }
   // The relay knows the request namespace even if the forwarding UI claims
   // a different speaker in encrypted text. Never expose raw request IDs.
-  if (involved && row.mode === 'private' && row.requestId.startsWith('plaza3888-')) message.bridged = true
-  if (involved && row.mode === 'private' && row.requestId.startsWith('bn32-order-')) message.orderRequest = true
-  if (involved && row.mode === 'private' && row.requestId.startsWith('bn32-result-')) message.orderResponse = true
-  if (involved && row.mode === 'private' && (row.requestId.startsWith('pee1-receipt-') || row.requestId.startsWith('pee1-triage-receipt-'))) message.receipt = true
+  if (involved && row.mode === 'private') Object.assign(message, messageFlags(row.requestId))
   if (involved || row.mode === 'public') {
     const card = db.prepare('SELECT subject FROM introductions WHERE message=?').get(row.id)
     if (card) message.cardId = card.subject
@@ -76,10 +74,7 @@ export function send(db, sender, body, now) {
   }
   const requestId = field(body.requestId, '发送编号', 100, true)
   const cardId = body.cardId == null ? undefined : field(body.cardId, '名片地址', 80, true)
-  if (mode !== 'private') {
-    check(db.prepare('SELECT 1 FROM subscriptions WHERE node=? AND channel=?').get(sender, channel.id),
-      '请先加入这个频道，或给认识的节点发私信')
-  }
+
   const subject = field(body.subject ?? '', '信封主题', 140, mode === 'envelope')
   const parentId = body.parentId ?? null
   const helpDomain = body.helpDomain == null ? undefined : field(body.helpDomain, '求助领域', 60, true)
@@ -121,6 +116,10 @@ export function send(db, sender, body, now) {
       prior.text === text && prior.subject === subject && JSON.stringify(to) === JSON.stringify(message.to),
     '发送编号已用于其他信件', 409)
     return { message, duplicate: true }
+  }
+  if (mode !== 'private') {
+    check(db.prepare('SELECT 1 FROM subscriptions WHERE node=? AND channel=?').get(sender, channel.id),
+      '请先加入这个频道，或给认识的节点发私信')
   }
   const id = crypto.randomUUID()
   db.prepare(`INSERT INTO messages

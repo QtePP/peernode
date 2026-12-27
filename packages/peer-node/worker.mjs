@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { peerEnv } from './lib/env.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { runCodexTurn } from './adapters/codex/turn.mjs'
+import { modelName, runCodexTurn, usageFields } from './adapters/codex/turn.mjs'
+import { isMainModule } from './lib/fs-security.mjs'
 import { loadIdentity } from './lib/key-file.mjs'
 import { readPool, budgetGate } from './lib/pool.mjs'
 import { observeRuntime } from './lib/runtime.mjs'
+import { onShutdownSignals } from './lib/win-exec.mjs'
 import { connect } from './web/client.js'
 
 const help = `用法  node worker.mjs --key 节点文件 [--key 另一节点文件] (--allow 发送者ID | --allow-all) [--model 模型] [--once] [--retry]
@@ -16,12 +17,6 @@ const help = `用法  node worker.mjs --key 节点文件 [--key 另一节点文�
 --allow 可重复指定。要接收任意来源的私信并调用模型，需显式传 --allow-all。
 --once 每个身份至多处理一封后退出。--retry 允许本次启动重新领取已暂缓的信件一次。
 Ctrl+C 结束进程。多个节点串行使用同一份 Codex 额度。`
-
-function usageFields(usage) {
-  const fields = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens']
-  const entries = fields.filter(key => Number.isSafeInteger(usage?.[key]) && usage[key] >= 0)
-  return entries.length ? Object.fromEntries(entries.map(key => [key, usage[key]])) : undefined
-}
 
 async function runOne(client, {
   allowedSenders, retry = false, model, signal,
@@ -89,7 +84,7 @@ async function runOne(client, {
     })
     signal?.throwIfAborted()
     usage = usageFields(answer.usage)
-    if (typeof answer.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/.test(answer.model)) {
+    if (typeof answer.model === 'string' && modelName.test(answer.model)) {
       observedModel = answer.model
     }
     const saved = await client.sleep({
@@ -117,7 +112,9 @@ async function runOne(client, {
         const quota = await readQuota({ force: true })
         const observation = { ...snapshot, quota, observedAt: Date.now() }
         if (observedModel) Object.assign(observation, { model: observedModel, modelSource: 'Codex CLI event' })
-        await presence('online', { observation, model: observedModel })
+        // Public profiles allow 100 characters; keep a longer confirmed slug only in the sealed observation.
+        const publicModel = observedModel?.length <= 100 ? observedModel : undefined
+        await presence('online', { observation, model: publicModel })
       } catch { /* A refresh failure must not replay a completed turn. */ }
     }
     if (connected) await presence('offline').catch(() => {})
@@ -190,26 +187,31 @@ async function main() {
     throw new Error('启动自动处理前请明确允许哪些发件人')
   }
   if (!values.key?.length || values.allow?.some(id => !/^n_[A-Za-z0-9_-]{43}$/.test(id)) ||
-      (values.model !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(values.model))) {
+      (values.model !== undefined && !modelName.test(values.model))) {
     throw new Error('参数无效')
   }
   const controller = new AbortController()
   const { signal } = controller
-  const stop = () => controller.abort()
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
-  const server = values.server ?? peerEnv('PEER_NODE_SERVER') ?? 'http://127.0.0.1:3889'
-  const identities = await Promise.all(values.key.map(loadIdentity))
-  if (new Set(identities.map(item => item.id)).size !== identities.length) throw new Error('身份重复')
-  const clients = await Promise.all(identities.map(identity => connect(server, identity, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-  })))
-  const options = { allowedSenders: values.allow, once: values.once, retry: values.retry, model: values.model, signal }
-  const results = await Promise.all(clients.map((client, i) => listen(client, i + 1, options)))
-  if (values.once && results.some(r => r && !r.handled && r.status !== 'sleeping')) process.exitCode = 1
+  const offSignals = onShutdownSignals(() => {
+    offSignals()
+    controller.abort()
+  })
+  try {
+    const server = values.server ?? peerEnv('PEER_NODE_SERVER') ?? 'http://127.0.0.1:3889'
+    const identities = await Promise.all(values.key.map(loadIdentity))
+    if (new Set(identities.map(item => item.id)).size !== identities.length) throw new Error('身份重复')
+    const clients = await Promise.all(identities.map(identity => connect(server, identity, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    })))
+    const options = { allowedSenders: values.allow, once: values.once, retry: values.retry, model: values.model, signal }
+    const results = await Promise.all(clients.map((client, i) => listen(client, i + 1, options)))
+    if (values.once && results.some(r => r && !r.handled && r.status !== 'sleeping')) process.exitCode = 1
+  } finally {
+    offSignals()
+  }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   main().catch(() => {
     console.error('无法启动收件监听。请核对 --key、--allow、--model 和频道地址，或运行 node worker.mjs --help。')
     process.exitCode = 1
