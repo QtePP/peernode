@@ -1,0 +1,27 @@
+{
+  "schema": "dsh.manual-inventory/1",
+  "说明": "每个原会话一行，复制 entries 内的对象填写。只需填写项目绝对路径、原会话 ID、原名、首任务摘要、实际职责和核实依据。新名可留空由我拟定。不要粘贴聊天原文、密钥或令牌。",
+  "范围": "expectedSessionIds 填独立清点的全项目 ID 清单。未完成时保持 inventoryComplete 为 false。",
+  "状态": "核实后才设 identityVerified 为 true。origin 为 root 或 subagent；子会话填原父 ID，不用组长替代。运行、归档状态未知请保留 null。多余候选仅填写理由，不执行清理。",
+  "inventoryComplete": false,
+  "expectedSessionIds": [],
+  "entries": [
+    {
+      "runtime": "dsh",
+      "project": "",
+      "sessionId": "",
+      "originalTitle": "",
+      "firstTask": "",
+      "role": "",
+      "rationale": "",
+      "identityVerified": false,
+      "proposedName": "",
+      "origin": "",
+      "parentSessionId": null,
+      "running": null,
+      "archived": null,
+      "redundantCandidate": false,
+      "redundantReason": ""
+    }
+  ]
+}
