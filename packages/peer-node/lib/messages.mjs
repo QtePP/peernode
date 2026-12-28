@@ -2,6 +2,7 @@ import { channelFor, check, field, page, peer, tags } from './store.mjs'
 import { validateSealed } from '../web/identity.js'
 import { exchangeCards, known } from './cards.mjs'
 import { messageFlags } from './role-evidence.mjs'
+import { boardIndex, boardInboxFilter } from './board-relay.mjs'
 
 function deliveries(db, id) {
   return db.prepare('SELECT target,ackedAt FROM delivery WHERE message=? ORDER BY rowid').all(id)
@@ -29,7 +30,11 @@ function project(db, viewer, row) {
   if (involved) message.hops = hops
   // The relay knows the request namespace even if the forwarding UI claims
   // a different speaker in encrypted text. Never expose raw request IDs.
-  if (involved && row.mode === 'private') Object.assign(message, messageFlags(row.requestId))
+  if (involved && row.mode === 'private') {
+    Object.assign(message, messageFlags(row.requestId))
+    const stream = boardIndex(db)?.get(row.id)
+    if (stream) message.boardRuntime = stream.runtime
+  }
   if (involved || row.mode === 'public') {
     const card = db.prepare('SELECT subject FROM introductions WHERE message=?').get(row.id)
     if (card) message.cardId = card.subject
@@ -104,6 +109,7 @@ export function send(db, sender, body, now) {
   const prior = db.prepare('SELECT * FROM messages WHERE sender=? AND requestId=?').get(sender, requestId)
   if (prior) {
     const message = project(db, sender, prior)
+    check(!message.boardRuntime || body.op === 'boardMail', '此编号已用于看板派单', 409)
     check(message.cardId === cardId && message.helpDomain === helpDomain &&
       prior.mode === mode && prior.channel === channel.id && prior.parentId === parentId &&
       prior.text === text && prior.subject === subject && JSON.stringify(to) === JSON.stringify(message.to),
@@ -137,7 +143,7 @@ const direct = "NOT EXISTS (SELECT 1 FROM channel_forms WHERE channel=m.channel 
 
 export function pendingCount(db, viewer) {
   return db.prepare(`SELECT count(*) AS n FROM delivery d JOIN messages m ON m.id=d.message
-    WHERE d.target=? AND d.ackedAt IS NULL AND ${direct}`).get(viewer).n
+    WHERE d.target=? AND d.ackedAt IS NULL AND ${direct} AND ${boardInboxFilter(db)}`).get(viewer).n
 }
 
 // Apply visibility in SQL before paging. An observer of an envelope never
@@ -153,7 +159,8 @@ export function feed(db, viewer, options) {
     home: `(${subscribed} OR (${direct} AND (m.sender=$me OR d.target IS NOT NULL OR ${followed})))`,
     all: '1',
     follows: `(${direct} AND ${followed})`,
-    inbox: `d.target IS NOT NULL AND ($channel IS NOT NULL OR ${direct})${options.includeAcked ? '' : ' AND d.ackedAt IS NULL'}`,
+    inbox: `d.target IS NOT NULL AND ($channel IS NOT NULL OR ${direct})${options.includeAcked ? '' : ' AND d.ackedAt IS NULL'}
+      AND ${boardInboxFilter(db, options.boardOnly === true)}`,
     sent: 'm.sender=$me',
     private: "m.mode='private'",
     subscribed,

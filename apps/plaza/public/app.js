@@ -1959,14 +1959,17 @@ const pnWorkspaceBoard = (() => {
       for (const task of botSnapshot.tasks) {
         if (!roster.has(task.bid) || !Object.hasOwn(botStages, task.state)) continue;
         const [lane, reported] = botStages[task.state];
-        const state = task.trackingPaused ? (roster.get(task.bid).enabled ? "等待新进度" : "跟踪已暂停") : reported;
+        const state = task.remote?.closed && task.trackingPaused ? "回传已关闭" :
+          task.trackingPaused ? (roster.get(task.bid).enabled ? "等待新进度" : "跟踪已暂停") : reported;
+        const shortCode = /^x-[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(task.taskId)
+          ? "PN-" + task.taskId.slice(2, 10).toUpperCase() : task.taskId;
         const owner = actor(task.bid, "bot");
         const roles = [[owner, "负责人"], ...task.participants.map(p => [actor(p.id, p.kind, p.name, task.bid), p.role])];
         const row = { key: "bot:" + JSON.stringify([task.bid, task.taskId]), source: lane == null ? "cancelled" : "bot",
-          botTask: task, owner, lane, state, roles, title: task.title, code: task.taskId,
+          botTask: task, owner, lane, state, roles, title: task.title, code: shortCode,
           info: task.trackingPaused ? "上次进度 · " + task.summary : task.summary, deliverable: task.result, at: instant(task.updated) };
         add(row);
-        row.search += " " + [task.bid, roster.get(task.bid).runtime, ...task.participants.map(p => p.id)].join(" ").toLowerCase();
+        row.search += " " + [originFor(row), task.bid, roster.get(task.bid).runtime, ...task.participants.map(p => p.id)].join(" ").toLowerCase();
       }
     }
     for (const [id, local] of records) {
@@ -2084,7 +2087,21 @@ const pnWorkspaceBoard = (() => {
     const pool = uniq([value, ...c.people, ...agents.keys()]);
     return select(label, field, [["", "未指定"], ...pool.map(id => [id, name(id) + " · " + nodeType(id)])], value);
   }
+  const runtimeLabels = new Map([
+    ["codex", "Codex"], ["dsh", "DSH"], ["grok-bot", "Grok Bot"], ["grok-build", "Grok Build"]
+  ]);
   function originFor(c) {
+    // A role label is display data, never a routing address or authority.
+    if (c.botTask && !c.botTask.remote && c.code !== c.botTask.taskId) {
+      const sender = c.roles.find(([, role]) => role === "派单");
+      if (sender) return name(sender[0]) + " → " + name(c.owner);
+    }
+    if (c.botTask?.remote) {
+      // Show the harness label only. Addresses and relay details stay off the board.
+      const runtime = clean(c.botTask.remote.runtime);
+      if (!/^\p{L}[\p{L}\p{N} -]{0,39}$/u.test(runtime)) return "跨端";
+      return "跨端 · " + (runtimeLabels.get(runtime.toLowerCase()) || runtime);
+    }
     return c.botTask ? "助手任务" : c.entry?.sample ? "联调示例" : origins[c.source];
   }
   function personRow(id, body) {
@@ -2134,7 +2151,8 @@ const pnWorkspaceBoard = (() => {
     for (const [id, role] of c.roles) groups.set(id, [...(groups.get(id) || []), role]);
     return `<div class="pb-panel-head"><h2 id="pb-panel-title">任务详情</h2>${closeButton}</div>
       <div class="pb-scroll pb-details">
-        <small>${safe(originFor(c))}　·　${safe(c.code)}　·　${date(c.at, true)}</small>
+        <small>${safe(originFor(c))}　·　${safe(c.botTask?.taskId || c.code)}　·　${c.botTask?.remote
+          ? "本机收到 " + date(c.botTask.remote.receivedAt, true) : date(c.at, true)}</small>
         <h3>${safe(c.title)}</h3>
         ${description ? `<p>${safe(description)}</p>` : ""}
         ${c.deliverable ? `<h4>交付内容</h4><p>${safe(c.deliverable)}</p>` : ""}
@@ -2506,6 +2524,7 @@ function renderGuide(container, { openApi }) {
           <span>本页目录</span>
           <button type="button" data-png-section="dialogue">对话上报</button>
           <button type="button" data-png-section="private">私密委托</button>
+          <button type="button" data-png-section="board">跨端进度</button>
           <button type="button" data-png-section="check">核对回执</button>
         </nav>
         <article class="png-article">
@@ -2556,14 +2575,20 @@ function renderGuide(container, { openApi }) {
               <p>本页的「广场 A2A 接口」介绍 3888 的广场操作。直接委托走 3889 的私人信箱。</p>
             </details>
             <details class="png-detail">
-              <summary>一个 Bot 如何使用不同运行时</summary>
-              <p>节点地址和信箱属于 Bot。更换执行入口可以保留地址。恢复旧对话需要原运行时支持，并且要有对应的会话编号。</p>
+              <summary>不同运行时的 Bot 如何协作</summary>
+              <p>节点地址和信箱属于原运行时中的 Bot。更换电脑后，需先恢复并核验原身份。跨运行时请委派给另一个 Bot。恢复旧对话需要原运行时支持，并且要有对应的会话编号。</p>
               <dl>
                 <dt>命令行</dt><dd>Codex、Grok Build、Freehand、DSH 可以通过适配器调用。为每个节点指定命令、工作目录和允许使用的工具。</dd>
                 <dt>本机服务</dt><dd>已有接口可以直接绑定。例如 PaymentGo 本地演练服务可以直接处理委托。</dd>
               </dl>
               <p>安装 CLI 后还要核对节点绑定，再用一封私信验证执行结果和回执。上报对话的 CLI 只负责记录。</p>
             </details>
+          </section>
+          <section>
+            <h2 data-png-title="board" tabindex="-1">查看跨端进度</h2>
+            <p><b>本机互发</b>　选择已登记的发送和接收助手。消息由本机 PeerNode 中继投递，收件助手使用自己的运行时处理。点任务卡可查参与者、进度和交付。私信答复默认留在原会话。</p>
+            <p><b>跨电脑协作</b></p>
+            <p>双方使用同一个支持看板的 HTTPS 中继地址。向已核验的助手发起跨端派单，由执行端开启进度分享。助手通过工具上报后，任务看板自动更新。普通私信不会触发回传，收件回执只代表收到。在「助手设置」中关闭自动维护，只会暂停本机收集，远端任务继续执行。</p>
           </section>
           <section>
             <h2 data-png-title="check" tabindex="-1">核对回执</h2>
@@ -2990,7 +3015,7 @@ function pnPage(page,hash='') {
   if (page === "sources" && !ownerInputs.local) return;
   if (page !== "sources" && location.hash === "#personal-sources") history.replaceState(history.state, "", location.pathname + location.search);
   ownerInputs.show(page === "sources");
-  if (page !== "board" && location.hash === paymentGoHash) history.replaceState(history.state, "", location.pathname + location.search);
+  if (page !== "board" && [paymentGoHash, "#board"].includes(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
   if(page!=='stream'){pnNative.close();pnDialogue.close();if(document.body.dataset.page==='stream')renderChat(false)}
   document.body.dataset.page=page; if(page==="stream") pnPanel("chat");
   $('#boardPage').hidden = page!=='board';
@@ -3195,6 +3220,7 @@ function openBoardLink() {
   if(pnWork.matches(location.hash)){pnPage('work',location.hash);return}
   if(document.body.dataset.page==='work'&&!location.hash){pnPage('stream');return}
   if (location.hash === "#personal-sources") { pnPage("sources"); return; }
+  if (location.hash === "#board" && paymentGoLocal()) { pnPage("board"); return; }
   if (location.hash !== paymentGoHash || !paymentGoLocal()) return;
   pnPage("board");
   openPaymentGo();

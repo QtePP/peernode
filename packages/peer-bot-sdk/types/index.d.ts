@@ -107,6 +107,8 @@ export interface PeerEnvelope {
   orderResponse?: boolean
   originalMessageId?: string
   originalSeq?: number | null
+  /** Dedicated deliveries require runBoardAssignment. This flag does not authorize execution. */
+  boardRuntime?: RuntimeDomain
 }
 
 export interface SessionCheckpoint {
@@ -197,6 +199,7 @@ export interface BoardTask extends BoardProgress {
   at: number
   updated: number
   participants: BoardParticipant[]
+  remote?: { runtime: RuntimeDomain; receivedAt: number }
   result?: string
 }
 
@@ -248,6 +251,58 @@ export interface TurnContext {
   client: PeerNodeClient | null
   signal?: AbortSignal
 }
+
+/** The dedicated callback receives only the current card. The host owns transport and receipts. */
+export interface BoardTurnContext extends Omit<TurnContext, 'tools' | 'boardTask' | 'client'> {
+  tools: Pick<TaskBoardTools, 'peernode_board_get' | 'peernode_board_update'>
+  boardTask: Readonly<Pick<BoardTask, 'taskId' | 'revision'>>
+  client: null
+}
+
+export type BoardSyncState =
+  | { paused: true; transferred: number; revision?: number; state?: BoardProgress['state'] }
+  | { paused: false; transferred: number; revision: number; state?: BoardProgress['state'] }
+
+export interface BoardDispatch {
+  to: string
+  runtime: RuntimeDomain
+  requestId: string
+  text: string
+  channel?: string
+  /** 100 to 3600000 ms. Defaults to 1500 ms. */
+  intervalMs?: number
+  signal?: AbortSignal
+  onChange?(change: BoardSyncState): void
+  onError?(error: unknown): void
+}
+
+export interface BoardWatch {
+  readonly direction: 'receive'
+  readonly messageId: string
+  readonly taskId: string
+  readonly runtime: RuntimeDomain
+  readonly duplicate: boolean
+  sync(): Promise<BoardSyncState>
+  /** Stop this local watcher only. */
+  stop(): Promise<void>
+}
+
+export interface BoardAssignment {
+  /** Peer address of the dispatcher. */
+  peerId: string
+  messageId: string
+  title: string
+  share: true
+  /** Both options are independent and default to false. */
+  ack?: boolean
+  allowReply?: boolean
+  signal?: AbortSignal
+  onChange?(change: BoardSyncState): void
+}
+
+export type BoardAssignmentResult =
+  | { duplicate: true; taskId: string }
+  | { duplicate: false; taskId: string; revision: number; state: BoardProgress['state']; replyId?: string }
 
 export interface TurnOutcome {
   status: 'completed' | 'ok' | 'failed' | 'deferred' | 'skipped_loop' | (string & {})
@@ -314,14 +369,24 @@ export interface BotAdapter {
   runtime: RuntimeDomain
   /** Hook 1: declare peerId, runtime, office, ownerPeerId and register onto the graph */
   registerBot?(profile: BotProfile, ctx: { client: PeerNodeClient; human: HumanIdentityBinding | null }): Promise<Record<string, unknown>>
-  /** Hook 2: map envelope -> isolated Session (issue:<id> | dm:<peerId> | channel:<id>) */
-  resolveSession?(envelope: PeerEnvelope, store: SessionStore, ctx: { botId: string; runtime: string }): SessionRecord
+  /** For board work pass the host-supplied context to defaultResolveSession. */
+  resolveSession?(envelope: PeerEnvelope, store: SessionStore, ctx: {
+    botId: string
+    runtime: string
+    boardTask?: BoardTurnContext['boardTask']
+  }): SessionRecord
   /** Hook 3: wake underlying runtime for one turn with standard PeerNode tools */
   runTurn(session: SessionRecord, envelope: PeerEnvelope, ctx: TurnContext): Promise<Partial<TurnOutcome> | string>
   /** Hook 4: write outcome, artifacts, and status back to 3889 mailbox or IM bridge */
   emitReceipt?(envelope: PeerEnvelope, outcome: TurnOutcome, ctx: { client: PeerNodeClient | null; bridge?: (receipt: ReceiptPayload, message: Record<string, unknown> | null) => Promise<unknown> }): Promise<ReceiptResult>
   health?(): Promise<Record<string, unknown>>
   close?(): Promise<void>
+}
+
+/** Use this adapter type for runners that opt into scoped Board tasks. */
+export interface BoardAssignmentAdapter extends BotAdapter {
+  acceptsTaskTools: true
+  runTurn(session: SessionRecord, envelope: PeerEnvelope, ctx: TurnContext | BoardTurnContext): Promise<Partial<TurnOutcome> | string>
 }
 
 export interface BotCuaPin {
@@ -424,6 +489,10 @@ export interface PeerBotInstance {
   readonly store: SessionStore
   readonly adapter: BotAdapter
   init(): Promise<{ peerId: string; human: HumanIdentityBinding | null; registration: Record<string, unknown> }>
+  /** Requires a prior init(). Opens a local watcher for this single signed dispatch. */
+  dispatchBoardTask(task: BoardDispatch): Promise<BoardWatch>
+  /** Hosts authorize one signed delivery at a time. Never called from ordinary mail. */
+  runBoardAssignment(task: BoardAssignment): Promise<BoardAssignmentResult>
   handleEnvelope(envelope: PeerEnvelope, options?: { emitReceipt?: boolean; signal?: AbortSignal }): Promise<{
     session: SessionRecord
     outcome: TurnOutcome

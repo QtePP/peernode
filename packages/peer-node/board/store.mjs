@@ -8,6 +8,7 @@ import { peerEnv } from '../lib/env.mjs'
 import { privateSqlitePath } from '../lib/fs-security.mjs'
 import { isTechnicalRuntime, signedBotId } from '../lib/role-mailbox.mjs'
 import { atomic, check, field } from '../lib/store.mjs'
+import { boardJournal, incomingStep } from './journal.mjs'
 import { advance, boardMessages, validateCall } from './model.mjs'
 export { boardTools } from './model.mjs'
 
@@ -67,6 +68,7 @@ export function openBotBoard({
   directory = peerEnv('PEERNODE_BOARD_DIR') || join(homedir(), '.peernode', 'board'),
 } = {}) {
   const db = open(directory)
+  const journal = boardJournal(db)
   const botById = db.prepare('SELECT * FROM board_bots WHERE id=?')
   const bump = db.prepare('UPDATE board_clock SET revision=revision+1 WHERE id=1')
   const steps = db.prepare(`SELECT revision,at,state,percent,summary FROM board_steps
@@ -114,15 +116,25 @@ export function openBotBoard({
     return snapshot()
   }
 
-  function call(id, name, args) {
+  function call(id, name, args, incoming = false, scope) {
     validateCall(name, args)
     return atomic(db, () => {
       check(botById.get(id)?.enabled === 1, '自动维护任务看板已关闭', 403)
+      // Undefined is the authenticated host or its own single-Bot MCP.
+      // An ordinary conversation gets null; a dedicated turn gets one pinned card.
+      const ordinary = scope === null
+      if (scope !== undefined && !ordinary) {
+        check(args.taskId === scope && ['peernode_board_get', 'peernode_board_update'].includes(name) &&
+          journal.direction(id, scope) === 'publish', '只能处理当前派单', 403)
+      }
       if (name === 'peernode_board_list') {
-        const rows = db.prepare(`SELECT document FROM board_cards WHERE bid=?
+        const filter = ordinary ? `AND NOT EXISTS (SELECT 1 FROM board_links l
+          WHERE l.bid=c.bid AND l.task=c.task)` : ''
+        const rows = db.prepare(`SELECT document FROM board_cards c WHERE c.bid=? ${filter}
           ORDER BY updated DESC,task LIMIT ? OFFSET ?`).all(id, args.limit ?? 50, args.offset ?? 0)
         return { items: rows.map(row => JSON.parse(row.document)), messages: [] }
       }
+      if (ordinary) check(!journal.direction(id, args.taskId), '请通过原派单处理跨端任务', 403)
       const row = read.get(id, args.taskId)
       const old = row && JSON.parse(row.document)
       const response = (task, full, duplicate = false) => ({
@@ -142,6 +154,7 @@ export function openBotBoard({
       if (create) check(!old, '任务已存在', 409)
       else check(old, '任务不存在', 404)
       const task = advance(id, old, args, Date.now())
+      journal.commit(task, incoming)
       db.prepare(`INSERT INTO board_cards (bid,task,updated,document) VALUES (?,?,?,?)
         ON CONFLICT(bid,task) DO UPDATE SET updated=excluded.updated, document=excluded.document`)
         .run(id, task.taskId, task.updated, JSON.stringify(task))
@@ -156,7 +169,7 @@ export function openBotBoard({
 
   // Called only by a trusted host after a signed self check. A display name is
   // mutable; relay, peer and harness jointly identify the privilege boundary.
-  function bind({ serverId, peerId, runtime, name }) {
+  function bind({ serverId, peerId, runtime, name }, scope) {
     runtime = field(runtime, '运行时', 100, true)
     name = field(name, '助手名称', 100, true)
     check(!/^(earth|human|unknown|未登记)$/i.test(runtime) && !isTechnicalRuntime(runtime), '需要已核验的助手')
@@ -172,9 +185,32 @@ export function openBotBoard({
       id,
       get enabled() { return botById.get(id)?.enabled === 1 },
       get revision() { return botById.get(id)?.revision },
-      call: (tool, args) => call(id, tool, args),
+      call: (tool, args) => call(id, tool, args, false, scope),
     })
   }
 
-  return { bind, snapshot, configure, close() { if (db.isOpen) db.close() } }
+  // Kept off the Bot tool surface. Only the host holding a verified dispatch
+  // and the corresponding signed client can attach a journal.
+  function link({ actor, taskId, sender, direction, requester }) {
+    const bot = bind(actor)
+    const state = journal.link({ bid: bot.id, taskId, sender, direction, runtime: actor.runtime })
+    return {
+      bot, ...state,
+      closeProjection: () => atomic(db, () => {
+        const task = state.current()
+        if (!task?.remote || task.remote.closed || ['cancelled','done'].includes(task.state)) return
+        task.remote.closed = true
+        db.prepare('UPDATE board_cards SET document=? WHERE bid=? AND task=?')
+          .run(JSON.stringify(task), bot.id, taskId)
+        db.prepare('INSERT OR IGNORE INTO board_paused VALUES(?,?)').run(bot.id, taskId)
+        bump.run()
+      }),
+      apply: event => {
+        const [name, args] = incomingStep(taskId, event, requester)
+        return call(bot.id, name, args, true)
+      },
+    }
+  }
+
+  return { bind, link, snapshot, configure, close() { if (db.isOpen) db.close() } }
 }

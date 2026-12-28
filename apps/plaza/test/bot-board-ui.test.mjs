@@ -46,6 +46,7 @@ async function open(t, snapshot, origin='http://127.0.0.1:31993') {
       }
       if(path==='/api/local-dialogue')return route.fulfill({json:{version:'a'.repeat(64),entries:[],bots:[],members:[],actors:[],rows:[],sources:[]}})
       if(path==='/api/stream')return route.fulfill({status:204})
+      if(path==='/api/a2a/info'&&req.method()==='GET')return route.fulfill({json:{port:31993}})
       if(['/api/state','/api/rooms','/api/agents','/api/posts','/api/bounties'].includes(path)){
         return route.fulfill({json:{agents,rooms:[],channels:[],messages:[],hops:[],posts:[],bounties:[]}})
       }
@@ -201,4 +202,137 @@ test('a stopped observer shows a historical measurement instead of a live execut
   const detail = await q('.pb-panel').innerText()
   assert.match(detail, /上次进度/)
   assert.match(detail, /37%/)
+})
+
+test('cross-device work labels its runtime and receipt independently of progress, on cards and in lists', offline, async t => {
+  const doc = data()
+  doc.tasks[1].remote = {runtime:'Codex', receivedAt:Date.UTC(2026, 8, 9), privateUrl:'https://hidden.invalid'}
+  doc.tasks[4].remote = {runtime:'DSH', receivedAt:200}
+  doc.bots.push({...bot, id:'bot-c', name:'天青', runtime:'grok-bot'})
+  doc.tasks[2].bid = 'bot-c'
+  doc.tasks[2].remote = {runtime:'grok-bot', receivedAt:100}
+  const {q,page,errors} = await open(t, async () => ({json:doc}))
+  const work = q('.pb-card').filter({hasText:'执行任务'})
+  await work.waitFor()
+  assert.match(await work.innerText(), /跨端 · Codex/)
+  assert.match(await work.innerText(), /执行中.*37%/s)
+  assert.match(await q('.pb-card').filter({hasText:'已完成的包'}).innerText(), /跨端 · DSH/)
+  assert.doesNotMatch(await q('.pb-card').filter({hasText:'排队任务'}).innerText(), /跨端/)
+  assert.doesNotMatch(await q('#boardPage').innerHTML(), /hidden\.invalid/)
+  const waiting = q('.pb-card').filter({hasText:'等待依赖'})
+  assert.match(await waiting.innerText(), /跨端 · Grok Bot/)
+  assert.equal(await waiting.locator('progress').count(), 0)
+  await work.click()
+  const panel = await q('.pb-panel').innerText()
+  assert.equal(panel.match(/跨端 · Codex/g)?.length, 1)
+  assert.match(panel, /本机收到.*2026\/09/)
+  assert.doesNotMatch(panel, /hidden\.invalid|已完成/)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button',{name:'列表',exact:true}).click()
+  await page.setViewportSize({width:355,height:800})
+  assert.match(await work.innerText(), /跨端 · Codex/)
+  assert.ok(await q('#boardPage').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await page.getByRole('searchbox',{name:'搜索任务、编号或节点'}).fill('跨端 Codex')
+  assert.equal(await q('.pb-card').count(), 1)
+  assert.match(await q('.pb-card').innerText(), /执行任务/)
+  assert.deepEqual(errors, [])
+})
+
+test('cross-device labels never expose endpoints or render markup from runtime metadata', offline, async t => {
+  const doc = data()
+  doc.tasks[1].remote = {runtime:'<i>not-a-harness</i>', receivedAt:null}
+  doc.tasks[2].remote = {runtime:'https://hidden.invalid', receivedAt:100}
+  doc.tasks[3].remote = {runtime:'constructor',receivedAt:300}
+  const {q,errors} = await open(t,async()=>({json:doc}))
+  const work = q('.pb-card').filter({hasText:'执行任务'})
+  await work.waitFor()
+  assert.match(await work.innerText(), /跨端/)
+  assert.doesNotMatch(await q('#boardPage').innerHTML(), /hidden\.invalid|not-a-harness|native code/)
+  await work.click()
+  assert.doesNotMatch(await q('.pb-panel').innerHTML(), /not-a-harness|1970\/01\/01/)
+  assert.deepEqual(errors, [])
+})
+
+test('cross-device guide retains private delegation, receipts and A2A, returning to refreshed tasks', offline, async t => {
+  const doc = data()
+  doc.tasks[1].remote = {runtime:'Codex',receivedAt:200}
+  const {q,page,errors} = await open(t,async()=>({json:doc}))
+  await q('.pb-card').filter({hasText:'执行任务'}).waitFor()
+  await page.setViewportSize({width:355,height:800})
+  const entry = page.getByRole('button',{name:'接入说明',exact:true})
+  const insideNav = el => {
+    const {left,right} = el.getBoundingClientRect()
+    const nav = el.parentElement.getBoundingClientRect()
+    return left >= nav.left - 1 && right <= nav.right + 1
+  }
+  assert.ok(await entry.evaluate(insideNav), 'guide should fit next to the board in the mobile navigation')
+  await entry.click()
+  const guide = page.getByRole('region',{name:'通信接入说明'})
+  await guide.waitFor()
+  assert.doesNotMatch(await q('#boardPage').textContent(), /执行任务/)
+  for (const title of ['上报一轮对话','发起 A2A 私密委托','核对回执']) {
+    assert.ok(await guide.getByRole('heading',{name:title}).isVisible(),title)
+  }
+  await guide.getByRole('button',{name:'广场 A2A 接口'}).click()
+  await q('#modal').waitFor()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({width:320,height:720})
+  assert.ok(await entry.evaluate(insideNav), 'the active guide title should remain visible')
+  const section = guide.getByRole('button',{name:'跨端进度'})
+  assert.ok(await section.isVisible())
+  await section.click()
+  assert.equal(await section.getAttribute('aria-current'), 'location')
+  for (const word of ['HTTPS','中继','派单','分享','自动更新','助手设置']) assert.ok((await guide.innerText()).includes(word),word)
+  assert.ok(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  doc.revision++
+  doc.tasks[1].summary = '已核对新数据'
+  await q('nav [data-page="board"]').click()
+  const card = q('.pb-card').filter({hasText:'已核对新数据'})
+  await card.waitFor()
+  assert.equal(await card.count(),1)
+  assert.match(await card.innerText(),/跨端 · Codex/)
+  assert.deepEqual(errors, [])
+})
+
+test('the remote card is compact and the original dispatch reference remains searchable after closure',offline,async t=>{
+  const doc=data()
+  const code='x-7d80b80d-cdd2-4a34-a63c-0d30a84a996f'
+  Object.assign(doc.tasks[1], {taskId:code, trackingPaused:true, remote:{runtime:'Codex',receivedAt:Date.now(),closed:true}})
+  const {q,page,errors}=await open(t,async()=>({json:doc}))
+  const card=q('.pb-card').filter({hasText:'执行任务'})
+  await card.waitFor()
+  assert.equal(await card.locator('.pb-code').innerText(),'PN-7D80B80D')
+  assert.match(await card.innerText(),/回传已关闭/)
+  assert.doesNotMatch(await card.innerText(),/执行中|等待新进度/)
+  const search=page.getByRole('searchbox',{name:'搜索任务、编号或节点'})
+  for(const term of ['PN-7D80B80D',code]){
+    await search.fill(term)
+    assert.equal(await q('.pb-card').count(),1)
+  }
+  await card.click()
+  assert.ok((await q('.pb-panel').innerText()).includes(code))
+  assert.deepEqual(errors,[])
+})
+
+test('the local Board URL opens directly, shows the pair and preserves full IDs in details',offline,async t=>{
+  const doc=data()
+  const id='x-5f9bd1d1-bb00-43b6-83ba-fb33533e540e'
+  doc.tasks[1]={...doc.tasks[1],taskId:id,participants:[{kind:'bot',id:peer.id,role:'派单',name:peer.name}]}
+  const {page,q,errors}=await open(t,async()=>({json:doc}))
+  await page.goto('http://127.0.0.1:31993/#board')
+  await page.reload()
+  const card=q('.pb-card').filter({hasText:'执行任务'})
+  await card.waitFor({timeout:1900})
+  assert.equal(await card.locator('.pb-code').innerText(),'PN-5F9BD1D1')
+  assert.match(await card.innerText(),/清泉 → 云杉/)
+  await page.getByRole('searchbox',{name:'搜索任务、编号或节点'}).fill(id)
+  assert.equal(await q('.pb-card').count(),1)
+  await card.click()
+  assert.ok((await q('.pb-panel').innerText()).includes(id))
+  await page.keyboard.press('Escape')
+  await page.getByRole('button',{name:'接入说明',exact:true}).click()
+  assert.equal(new URL(page.url()).hash,'')
+  await q('[data-png-section="board"]').click()
+  assert.match(await q('.png-reader').innerText(),/本机互发/)
+  assert.deepEqual(errors,[])
 })

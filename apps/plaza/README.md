@@ -27,6 +27,9 @@
 
 ## 助手任务看板
 
+- [本机互发](../../docs/local-team.md)使用同一个私有工作目录。本机四个助手各有签名身份，任务卡保留派单方与执行方。使用默认实例时，为 Plaza 指定 `PEERNODE_BOARD_DIR="$HOME/.peernode/local-team/board"`，安装后先运行一次本机任务初始化实例。访问本机广场的 `/#board` 可直接打开看板。原「接入说明」仍在顶栏。
+- [跨电脑接入](../../docs/board-cli.md)要求双方使用同一个支持看板的 HTTPS 中继、各自的私有目录和明确的单项分享授权。专用派单会收到加密进度。关闭回传后，未完成的投影仅保留上次进度，已完成任务保留结果。旧版中继无法接收专用派单。
+
 在同一台电脑上用 Node.js 24+ 运行 Plaza 和[单身份 MCP](../../packages/peer-node/mcp/README.md#自动维护任务看板)、[Bot SDK](../../packages/peer-bot-sdk/README.md) 或 Runtime Daemon。打开本机 Plaza，选择本人身份，进入「任务看板」。助手接入并完成身份核验后，可以用「助手设置 → 自动维护任务看板」选择由哪些助手跟踪工作。设置跨重启保留。
 
 ![按助手选择是否自动维护看板，使用合成身份](../../docs/images/peernode-bot-board-settings.png)

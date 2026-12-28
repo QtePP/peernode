@@ -182,6 +182,9 @@ export function defaultResolveSession(envelope, store, options = {}) {
     throw new Error('resolveSession requires a session store')
   }
   const route = deriveSessionKey(envelope, { allowChannel: Boolean(options.allowChannel) })
+  // The host alone supplies this option. An issueId embedded in a private
+  // message must never select a cross-device assignment's native session.
+  if (options.boardTask) route.sessionKey = 'board:' + options.boardTask.taskId
   let record = store.get(route.sessionKey)
   const now = Date.now()
   if (!record) {

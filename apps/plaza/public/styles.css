@@ -460,7 +460,7 @@ pre.json { background: #0f172a; color: #dbe4ff; border-radius: 9px; padding: 9px
 .pn-board .pb-top,.pn-board .pb-bottom {display:flex;align-items:center;gap:6px;color:var(--pb-muted);font-size:11.5px}
 .pn-board .pb-top {justify-content:space-between}
 .pn-board .pb-code {font:11.5px/1.4 var(--pb-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.pn-board .pb-top span:last-child {white-space:nowrap}
+.pn-board .pb-top span:last-child {white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
 .pn-board .pb-copy {display:grid;gap:6px;min-width:0}
 .pn-board .pb-copy strong,.pn-board .pb-copy > span,.pn-board .pb-preview strong {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .pn-board .pb-copy strong {font-size:15px;line-height:1.45;font-weight:600}
@@ -604,6 +604,17 @@ pre.json { background: #0f172a; color: #dbe4ff; border-radius: 9px; padding: 9px
 }
 @media (prefers-reduced-motion:reduce) {
   .pn-board .pb-art {transition:none}
+}
+
+/* Keep the guide label visible alongside the board on narrow phones. */
+@media (max-width: 380px) {
+  body.paper-ui .pn-pages { gap: 7px; }
+  body.paper-ui .pn-pages button { padding-inline: 1px; }
+}
+@media (max-width: 354px) {
+  body.paper-ui > header.topbar { padding-inline: 4px; gap: 4px; }
+  body.paper-ui .pn-pages { gap: 5px; }
+  body.paper-ui .pn-pages button { padding-inline: 0; }
 }
 
 .png-reader {
@@ -798,7 +809,7 @@ pre.json { background: #0f172a; color: #dbe4ff; border-radius: 9px; padding: 9px
   .png-page { padding: 18px clamp(13px, 4.6cqw, 24px) 44px; }
   .png-heading h1 { font-size: 21px; }
   .png-heading .png-api { font-size: 12px; padding: 6px 9px; gap: 5px; }
-  .png-index { gap: 22px; }
+  .png-index { gap: clamp(8px, 4cqw, 22px); }
   .png-article section + section { margin-top: 18px; }
   .png-article .png-path { grid-template-columns: 100%; gap: 15px; padding: 12px clamp(10px, 5cqw, 25px); }
   .png-path > li { flex-direction: row; gap: 15px; text-align: left; }

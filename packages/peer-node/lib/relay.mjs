@@ -8,6 +8,7 @@ import { activeCards, known, knownPeers, meet, remember } from './cards.mjs'
 import { installEconomy, status, task, reward, walletView } from './economy.mjs'
 import { installIdle, idle, idleAck } from './idle.mjs'
 import { installSessions, expireSessions, sessionState, wake, sleep, defer } from './sessions.mjs'
+import { installBoardRelay, boardMail, boardOperation } from './board-relay.mjs'
 
 function subscribe(db, id, channel, enabled, at) {
   check(typeof enabled === 'boolean', '请指定订阅状态')
@@ -170,6 +171,11 @@ function dispatch(db, id, body, at, invite) {
       meet(db, id, body, at, message)
       return { node: knownPeers(db, id, directory(db, at)).find(node => node.id === body.target) }
     }
+    case 'boardMail': return boardMail(db, id, body, at, send)
+    case 'boardInfo':
+    case 'boardPush':
+    case 'boardPull':
+    case 'boardClose': return boardOperation(db, id, body, at)
     case 'orderMail': {
       check(body.mode === 'private' && Array.isArray(body.to) && body.to.length === 1 &&
         typeof body.requestId === 'string' && /^(?:pn32|bn32)-(order|result)-[A-Za-z0-9_-]{1,80}$/.test(body.requestId),
@@ -197,8 +203,9 @@ export function openRelay({ directory, invite = '', clock = Date.now }) {
   installEconomy(db)
   installIdle(db)
   installSessions(db)
+  installBoardRelay(db)
   const serverId = db.prepare("SELECT value FROM settings WHERE key='id'").get().value
-  const info = { protocol, orderProtocol: 1, orderNamespace: 'pn32', serverId, leaseMs, inviteRequired: Boolean(invite) }
+  const info = { protocol, boardProtocol: 1, orderProtocol: 1, orderNamespace: 'pn32', serverId, leaseMs, inviteRequired: Boolean(invite) }
   function lookup(id) {
     const row = db.prepare('SELECT identity FROM nodes WHERE id=?').get(id)
     return row && JSON.parse(row.identity)

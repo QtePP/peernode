@@ -170,6 +170,10 @@ Whether a message enters `# 全体大厅` (public hall), a subscribed channel, o
 
 ### 助手任务看板 / Bot task board
 
+在自己的电脑上，Codex、DSH、Antigravity 和 Claude Code 可各用独立身份，通过本机中继交办文字任务。收件方按需启动自己的原生执行器。普通私信、进度上报和业务答复分别处理。参见[本机互发](docs/local-team.md)、[macOS 无头接入](docs/headless-macos.md)、[跨电脑派单](docs/board-cli.md)和[联调记录](docs/local-team-tests.md)。
+
+Local Bots can exchange scoped tasks through a loopback relay. Each receiver runs its own headless client and keeps its signing identity. See the [local host API](docs/local-team.md) and [remote Board CLI](docs/board-cli.md).
+
 ![PeerNode 的四列看板，使用隔离环境中的合成任务](docs/images/peernode-bot-board.png)
 
 在本机 Plaza 打开**任务看板**，按「待处理、进行中、等我确认、已完成」查看工作。点开卡片可核对负责人、参与人、进度记录和交付内容。在「助手设置」中按 Bot 开关自动维护。截图使用本机演示数据。

@@ -8,7 +8,7 @@ const unavailable = () => new Error('当前 Bot 的任务看板不可用。')
 
 // Do not hold SQLite handles across inference, relay calls or lifecycle changes.
 // Check self again for each operation, including the final status transition.
-async function withBoard(client, pin, action, signal) {
+async function withBoard(client, pin, action, signal, scope = null) {
   const matches = () => registrations.get(client) === pin &&
     client.id === pin.peerId && client.info?.serverId === pin.serverId && !signal?.aborted
   if (!matches()) throw unavailable()
@@ -21,7 +21,7 @@ async function withBoard(client, pin, action, signal) {
   if (!matches()) throw unavailable()
   const db = openBotBoard({ directory: pin.directory })
   try {
-    const bot = db.bind({ serverId: pin.serverId, peerId: pin.peerId, runtime: pin.runtime, name: node.name })
+    const bot = db.bind({ serverId: pin.serverId, peerId: pin.peerId, runtime: pin.runtime, name: node.name }, scope)
     if (pin.id && pin.id !== bot.id) throw unavailable()
     pin.id = bot.id
     if (!bot.enabled) throw unavailable()
@@ -70,7 +70,7 @@ function transition(status) {
   return ['blocked', '执行未确认，请检查运行时']
 }
 
-export async function boardForTurn(client, envelope, source, onUse, signal, issueId) {
+export async function boardForTurn(client, envelope, source, onUse, signal, issueId, scopedTaskId) {
   const pin = registrations.get(client)
   if (!pin) return null
   let active = true
@@ -97,7 +97,7 @@ export async function boardForTurn(client, envelope, source, onUse, signal, issu
               observation.task = result.task
             }
             return result
-          }, signal)
+          }, signal, scopedTaskId)
         } catch { throw unavailable() }
       }]))
       return { tools, boardTask, async finish(status) {

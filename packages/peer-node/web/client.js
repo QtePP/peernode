@@ -1,5 +1,6 @@
 import { publicIdentity, signRequest, seal, unseal } from './identity.js'
 import { rankExperts } from './route.js'
+import { createBoardClient } from './board-client.js'
 import { protocol, legacyProtocol, isOrderId, orderPrefix } from './protocol.js'
 
 export async function connect(baseUrl, identity, { session = crypto.randomUUID(), signal } = {}) {
@@ -140,7 +141,8 @@ export async function connect(baseUrl, identity, { session = crypto.randomUUID()
     return call({ op: 'sleep', token, checkpoint: snapshot, answer, usage })
   }
 
-  return { id: identity.id, info, call, join, send, sendOrder, read, session: sessionState, wake, sleep, defer }
+  const board = createBoardClient(identity, info, call)
+  return { id: identity.id, info, call, join, send, sendOrder, read, board, session: sessionState, wake, sleep, defer }
 }
 
 async function request(url, init = {}) {

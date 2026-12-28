@@ -323,6 +323,9 @@ export async function runTurn(session, envelope, options = {}) {
   if (!envelope || !envelope.id) throw new Error('runTurn requires an envelope with id')
   if (typeof executor !== 'function') throw new Error('runTurn requires an executor(ctx) function')
 
+  if (envelope.boardRuntime !== undefined) {
+    return { status: 'skipped_loop', skipped: true, reason: 'reserved_board', sessionKey: session.sessionKey }
+  }
   if (!allowReceipts && isLoopOrReceiptMessage(envelope, client?.id)) {
     return { status: 'skipped_loop', skipped: true, reason: 'receipt_or_self_message', sessionKey: session.sessionKey }
   }

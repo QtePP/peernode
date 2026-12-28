@@ -1,6 +1,7 @@
 import { check, field, record } from './store.mjs'
 import { acknowledge, messageById, send } from './messages.mjs'
 import { validateSealed } from '../web/identity.js'
+import { boardInboxFilter } from './board-relay.mjs'
 
 const leaseMs = 180_000
 export function installSessions(db) {
@@ -28,8 +29,9 @@ export function expireSessions(db, now) {
 
 // Only an individually addressed, still-unhandled private letter can start a
 // turn. The generated answer is a delivery, never a recursive wake event.
-const eligible = `FROM delivery d JOIN messages m ON m.id=d.message
+const eligible = db => `FROM delivery d JOIN messages m ON m.id=d.message
   WHERE d.target=? AND d.ackedAt IS NULL AND m.mode='private'
+    AND ${boardInboxFilter(db)}
     AND m.requestId NOT GLOB 'bn32-result-*'
     AND m.requestId NOT GLOB 'bn32-order-*'
     AND m.requestId NOT GLOB 'pee1-receipt-*'
@@ -44,7 +46,7 @@ function nextLetter(db, node, allowedSenders = null) {
   check(allowedSenders === null || (Array.isArray(allowedSenders) &&
     allowedSenders.every(item => typeof item === 'string')), '来源名单无效')
   const allowed = allowedSenders && JSON.stringify(allowedSenders)
-  return db.prepare(`SELECT m.id,m.sender ${eligible}
+  return db.prepare(`SELECT m.id,m.sender ${eligible(db)}
     AND (? IS NULL OR m.sender IN (SELECT value FROM json_each(?))) ORDER BY m.seq LIMIT 1`)
     .get(node, allowed, allowed)
 }
@@ -70,7 +72,7 @@ export function sessionState(db, node, allowedSenders) {
     ORDER BY version DESC LIMIT 1`).get(node)
   const peer = turn?.peer || next?.sender || done?.peer
   const allowed = allowedSenders ? JSON.stringify(allowedSenders) : null
-  const { count: pending } = db.prepare(`SELECT count(*) AS count ${eligible}
+  const { count: pending } = db.prepare(`SELECT count(*) AS count ${eligible(db)}
     AND (? IS NULL OR m.sender IN (SELECT value FROM json_each(?)))`).get(node, allowed, allowed)
   const recent = db.prepare(`SELECT started,ended,status,reason,usage FROM turns WHERE node=?
     ORDER BY rowid DESC LIMIT 12`).all(node).map(row => ({ ...row, usage: JSON.parse(row.usage || 'null') }))

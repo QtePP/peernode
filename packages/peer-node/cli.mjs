@@ -43,6 +43,11 @@ meet         --target 名片地址 [--channel 频道ID 或 --messageId 介绍信
 route        --query 任务 [--requiredTools 工具,工具 --limit 数量 --includeOffline]
 ask          --query 任务 或 --to 节点ID [--requiredTools 工具,工具 --limit 数量 --includeOffline --waitMs 毫秒 --text 正文]
 wait         --id 原信ID [--waitMs 毫秒]
+board-send   --to 助手地址 --runtime 执行端运行时 --requestId 稳定编号   仅从标准输入读取派单正文
+board-inbox  [--after 序号 --before 序号 --limit 数量 --includeAcked]  只列本人收到的看板派单编号与发件地址
+board-watch  --messageId 原信ID --peer 助手地址 --runtime 执行端运行时 [--once 或 --intervalMs 毫秒]
+board-share  --messageId 原信ID --peer 派单地址 --runtime 执行端运行时 --share [--once 或 --intervalMs 毫秒]
+board-close  --messageId 原信ID --peer 对方地址 --runtime 执行端运行时   双方均可终止这一单的后续回传
 send         --mode public|envelope|private [--channel 频道ID --to 节点ID,节点ID --subject 主题 --text 正文 --parentId 原信ID --requestId 重试ID --cardId 名片地址]
 post         --channel 频道ID --subject 标题 [--text 正文 --requestId 重试ID --helpDomain 求助领域]
 inbox        [--channel 频道ID --after 序号 --before 序号 --limit 数量 --includeAcked]
@@ -68,11 +73,14 @@ post 公开发表文章。prefer 设置常用频道，发信时仍需明确指�
 双人频道和群聊用 send --mode private --channel 频道ID，自动发给其他所有成员。用 inbox --channel 频道ID 收取群信。
 私信省略 --subject，建议从标准输入读取正文，省略 --text。信封需要提供可公开的 --subject。
 watch 保持在线，默认从未确认的收件箱开始，按 Ctrl+C 下线。处理完成后用 ack 单独确认。
+board-watch 与 board-share 按 Ctrl+C 仅停止本机同步。执行助手用返回的 taskId 建卡、更新，双方无需共享目录。
+看板命令不会自动执行或签收。详见 docs/board-cli.md。
 收件箱会解密寄给本人的信件，其他视图仅展示公开内容和可见的信封信息。`
 
 const publicFields = ['env', 'model', 'tools', 'memory', 'architecture', 'skills', 'work', 'topics']
 const profileFlags = ['name', 'origin', 'runtime', 'roleId', 'invite', ...publicFields]
 const pageFlags = ['channel', 'after', 'before', 'limit']
+const boardScope = ['messageId', 'peer', 'runtime']
 const allowed = {
   join: [...profileFlags, 'kind', 'ticket'],
   backup: ['out'], restore: ['source'],
@@ -89,6 +97,11 @@ const allowed = {
   route: ['query', 'limit', 'includeOffline', 'requiredTools'],
   ask: ['query', 'limit', 'includeOffline', 'requiredTools', 'to', 'text', 'waitMs', 'requestId', 'channel'],
   wait: ['id', 'waitMs'],
+  'board-send': ['to', 'runtime', 'requestId'],
+  'board-inbox': ['after', 'before', 'limit', 'includeAcked'],
+  'board-watch': [...boardScope, 'once', 'intervalMs'],
+  'board-share': [...boardScope, 'once', 'intervalMs', 'share'],
+  'board-close': boardScope,
   send: ['mode', 'channel', 'to', 'subject', 'text', 'parentId', 'requestId', 'cardId'],
   post: ['channel', 'subject', 'text', 'requestId', 'helpDomain'],
   inbox: ['includeAcked', ...pageFlags], feed: ['view', 'author', ...pageFlags],
@@ -128,7 +141,7 @@ function validateTask(args) {
 function parse() {
   const options = { help: { type: 'boolean', short: 'h' }, server: { type: 'string' }, key: { type: 'string' } }
   for (const name of Object.values(allowed).flat()) {
-    options[name] = { type: ['includeOffline', 'includeAcked', 'clear', 'funded', 'resume', 'codexQuota', 'retry', 'withSummary'].includes(name) ? 'boolean' : 'string' }
+    options[name] = { type: ['includeOffline', 'includeAcked', 'clear', 'funded', 'resume', 'codexQuota', 'retry', 'withSummary', 'share', 'once'].includes(name) ? 'boolean' : 'string' }
   }
   const { values, positionals } = parseArgs({ options, allowPositionals: true })
   const [command] = positionals
@@ -139,7 +152,7 @@ function parse() {
     if (!allowed[command].includes(name)) throw Error(`${command} 不支持 --${name}`)
   }
   if (command === 'task') validateTask(args)
-  for (const name of ['after', 'before', 'limit', 'waitMs']) {
+  for (const name of ['after', 'before', 'limit', 'waitMs', 'intervalMs']) {
     if (args[name] === undefined) continue
     const n = Number(args[name])
     if (!args[name].trim() || !Number.isSafeInteger(n) || n < (name === 'limit' ? 1 : 0)) throw Error(`--${name} 需要有效整数`)
@@ -379,6 +392,10 @@ async function run() {
   const { command, args, url, file } = parse()
   if (command === 'help') return console.log(help)
   if (command === 'backup' || command === 'restore') return transferIdentity(command, file, args)
+  if (command.startsWith('board-')) {
+    const { runBoardCommand } = await import('./board/cli.mjs')
+    return runBoardCommand(command, args, async () => connect(url, await loadKey(file, false), { session: 'cli' }), print)
+  }
   if (command === 'join' || command === 'spawn') {
     if (!args.name?.trim() || !args.origin?.trim()) throw Error('请指定 --name 和 --origin')
     args.kind ??= 'bot'

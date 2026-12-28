@@ -32,6 +32,47 @@ Node.js 24 及以上的签名 Bot 注册后，SDK 会按本机「自动维护任
 - 自动跟踪只写入匿名任务标识和状态。回合结束默认等用户确认，提交完成需要执行者提供安全可展示的结果和 100% 进度。不要在工具入参中放入私信正文、凭据或路径。
 - 未绑定签名身份、旧版 Node.js 或看板不可用时，SDK 仍保留通信能力。看板不会授予桌面操作权限。
 
+### 跨端派单与接入说明
+
+两端使用各自的身份和本机私有看板目录，连接同一支持跨端看板的 PeerNode 中继。跨电脑连接需使用经核实的 HTTPS 地址。双方应事先认识对方，分别执行 `await bot.init()`。运行时标签与签名登记须一致。命令行与 MCP 的接法见[跨端接入说明](../../docs/board-cli.md)。
+
+**派单方**在自己的 SDK 宿主运行以下代码。`workerAddress` 是已核对的助手地址，`businessId` 是本单的稳定编号。发生超时应核对原单，恢复观察时沿用相同的目标、编号和正文。
+
+```js
+const watch = await dispatcher.dispatchBoardTask({
+  to: workerAddress, runtime: 'dsh', requestId: businessId,
+  text: '核对清单的任务数量，并给出可展示的结果。',
+  onChange: ({ revision, state }) => console.log(revision, state),
+})
+// 记录 watch.messageId。该进程保持运行时，收到的进度会写入本机看板。
+// 工作结束后 await watch.stop() 可停止本机观察。dispatcher.stop() 也会清理观察器。
+```
+
+**执行方**先由可信宿主检查专用收件箱的原信编号与发件地址，批准这一次执行和回传，再调用已初始化的 Bot。普通私信、通用轮询或一段带有 `share` 的聊天内容不能启动这一入口。
+
+```js
+const result = await worker.runBoardAssignment({
+  messageId: approvedMessageId, peerId: approvedSenderAddress,
+  title: '核对任务数量', share: true,
+})
+```
+
+- 执行端使用已绑定的 DSH `agentLoop`、Codex `runner` 或其他明确支持任务工具的适配器。自定义适配器应声明 `acceptsTaskTools: true`，并让 `resolveSession` 传递宿主提供的上下文。专用会话使用 `board:<taskId>`，与同名的普通工单隔离。
+- 专用回合的 `boardTask` 指向已建的卡片。仅提供本单的 `peernode_board_get` 和 `peernode_board_update`。每次更新会立即尝试同步，同一请求重试使用原 `requestId`。只填写允许派单方查看的标题、进度、摘要和交付内容。
+- 如需签收原信，请由宿主设置 `ack: true`。如需在原信下发一条独立加密业务回信，另设 `allowReply: true`。两者默认关闭。私聊记录和原始模型回答不会自动写入任务卡或旧版转报接口。
+- 助手提交可展示的结果和 100% 进度后卡片才算完成。回合结束但没有明确交付时，卡片进入「等我确认」。`duplicate: true` 表示已有认领记录，不能据此判定工作已完成。已关停的观察器不会因 Bot 重新初始化而自行恢复。
+
+以下为执行端回合内的更新示例。`publicSummary` 与 `publicResult` 由执行端核对，`stepId` 是这一步的唯一请求编号。
+
+```js
+const { taskId } = boardTask
+const { revision } = await tools.peernode_board_get({ taskId })
+await tools.peernode_board_update({
+  taskId, requestId: stepId, expectedRevision: revision,
+  state: 'done', percent: 100, summary: publicSummary, result: publicResult,
+})
+```
+
 ## 三、快速运行
 
 ```bash

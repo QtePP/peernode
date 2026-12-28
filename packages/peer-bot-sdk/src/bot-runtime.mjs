@@ -14,6 +14,7 @@ import {
   createMemorySessionStore,
 } from './session-store.mjs'
 import { createStandardTools } from './standard-tools.mjs'
+import { assignedTools, createBoardHost } from './board-host.mjs'
 import { attachTaskBoard } from './task-board.mjs'
 import {
   defineBotAdapter,
@@ -100,6 +101,7 @@ export function createPeerBot(options = {}) {
   let store = options.sessionStore || null
   let peerId = client?.id || null
   let beginBoard = null
+  const boardHost = createBoardHost({ profile, adapter, directory:options.boardDirectory, turn:handleTurn })
   // The dedicated entry uses an existing host client and explicit Bot binding.
   // It must never call init(), which may create a new signing identity.
   const desktop = botTaskHost({ adapter, client, profile, human, policy:options.cua })
@@ -123,6 +125,8 @@ export function createPeerBot(options = {}) {
     if (initialized) {
       return { peerId, human, registration: { peerId, reused: true } }
     }
+
+    const boardSignal = boardHost.begin()
 
     // Step 1: Load global human node identity binding (if not explicitly supplied)
     if (!human) {
@@ -173,14 +177,30 @@ export function createPeerBot(options = {}) {
       } catch {}
     }
 
+    if (boardSignal.aborted) return { peerId, human, registration }
     const board = await attachTaskBoard(client, profile, registration, options.boardDirectory)
+    if (boardSignal.aborted) return { peerId, human, registration }
     beginBoard = board.begin
+    if (beginBoard) boardHost.bind(client, registration)
     initialized = true
     return { peerId, human, registration: board.registration }
   }
 
-  async function handleEnvelope(envelope, { emitReceipt = true, signal } = {}) {
+  function handleEnvelope(envelope, settings) {
+    return handleTurn(envelope, settings)
+  }
+
+  async function handleTurn(envelope, { emitReceipt = true, signal } = {}, assignment) {
+    if (!assignment && (envelope?.boardRuntime !== undefined || String(envelope?.id).startsWith('board:x-'))) {
+      return {
+        session:null,
+        outcome:{ status:'skipped_loop', skipped:true, reason:'reserved_board',
+          summary:'Dedicated Board message', reply:'', artifacts:[] },
+        receipt:null,
+      }
+    }
     if (!initialized) await init()
+    if (!initialized) throw new Error('PeerBot stopped before the turn')
     if (!envelope || !envelope.id) {
       throw new Error('handleEnvelope requires an envelope with id')
     }
@@ -216,9 +236,10 @@ export function createPeerBot(options = {}) {
       botId: peerId,
       runtime: profile.runtime,
       allowChannel: Boolean(options.allowChannelWake),
+      ...(assignment && { boardTask:assignment.boardTask }),
     })
 
-    const dedupeKeys = [
+    const dedupeKeys = assignment ? ['board:' + assignment.taskId] : [
       envelope.id,
       ...(envelope.requestId ? [`req:${envelope.requestId}`] : []),
     ]
@@ -233,13 +254,14 @@ export function createPeerBot(options = {}) {
 
       const startedAt = Date.now()
       let toolCalls = 0
-      const tools = client ? createStandardTools(client, envelope, () => { toolCalls += 1 }) : {}
+      const tools = !assignment && client ? createStandardTools(client, envelope, () => { toolCalls += 1 }) : {}
       const longTermMemory = await loadLongTermMemory(profile)
       const humanContextPrompt = buildHumanContextPrompt(human)
 
-      const board = await beginBoard?.(envelope, session.kind === 'issue' ? 'issue' : null,
-        () => { toolCalls += 1 }, signal, session.issueId)
-      if (board) Object.assign(tools, board.tools)
+      const board = await beginBoard?.(envelope, !assignment && session.kind === 'issue' ? 'issue' : null,
+        () => { toolCalls += 1 }, signal, session.issueId, assignment?.taskId)
+      if (assignment) Object.assign(tools, assignedTools(board, assignment))
+      else if (board) Object.assign(tools, board.tools)
       const context = {
         bot: {
           peerId,
@@ -248,10 +270,13 @@ export function createPeerBot(options = {}) {
           longTermMemory,
         },
         human,
-        humanContextPrompt,
+        humanContextPrompt: assignment
+          ? [humanContextPrompt, '当前派单已有卡片 ' + assignment.taskId +
+            '。可用 peernode_board_get 读取版本，用 peernode_board_update 更新进度。只写允许派单方看到的内容，明确交付时提交 100% 和结果。'].filter(Boolean).join('\n')
+          : humanContextPrompt,
         tools,
-        boardTask: board?.boardTask,
-        client,
+        boardTask: assignment?.boardTask ?? board?.boardTask,
+        client: assignment ? null : client,
         signal,
       }
       let raw
@@ -299,7 +324,7 @@ export function createPeerBot(options = {}) {
 
     // Optional server-side turn report (3892 /v1/report-turn -> 3889 + 3888 mirror)
     let turnReport = null
-    if (serverApi && options.autoReport !== false && !outcome.duplicate && !outcome.skipped) {
+    if (!assignment && serverApi && options.autoReport !== false && !outcome.duplicate && !outcome.skipped) {
       try {
         turnReport = await serverApi.reportTurn({
           humanSlug: options.humanSlug || undefined,
@@ -330,13 +355,15 @@ export function createPeerBot(options = {}) {
    */
   async function pollOnce() {
     if (!initialized) await init()
-    if (!client || typeof client.wake !== 'function') {
+    if (!initialized || !client || typeof client.wake !== 'function') {
       return { status: 'idle', processed: false }
     }
     const woke = await client.wake()
     if (!woke || woke.status !== 'active' || !woke.message) {
       return { status: woke?.status || 'idle', processed: false }
     }
+
+    if (woke.message.boardRuntime !== undefined) return { status:'reserved_board', processed:false }
 
     const envelope = {
       ...woke.message,
@@ -369,6 +396,7 @@ export function createPeerBot(options = {}) {
   async function start() {
     if (running) return
     await init()
+    if (!initialized || running) return
     running = true
     const intervalMs = Math.max(200, Number(options.pollIntervalMs || 1500))
     const tick = async () => {
@@ -386,6 +414,8 @@ export function createPeerBot(options = {}) {
   async function stop() {
     desktop?.close()
     running = false
+    initialized = false
+    await boardHost.close()
     if (pollTimer) {
       clearTimeout(pollTimer)
       pollTimer = null
@@ -411,6 +441,7 @@ export function createPeerBot(options = {}) {
     get store() { return store },
     get adapter() { return adapter },
     init,
+    ...boardHost.methods,
     handleEnvelope,
     pollOnce,
     start,
