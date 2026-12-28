@@ -14,6 +14,7 @@ import {
   createMemorySessionStore,
 } from './session-store.mjs'
 import { createStandardTools } from './standard-tools.mjs'
+import { attachTaskBoard } from './task-board.mjs'
 import {
   defineBotAdapter,
   isLoopOrReceiptMessage,
@@ -98,6 +99,7 @@ export function createPeerBot(options = {}) {
   let human = options.human || null
   let store = options.sessionStore || null
   let peerId = client?.id || null
+  let beginBoard = null
   // The dedicated entry uses an existing host client and explicit Bot binding.
   // It must never call init(), which may create a new signing identity.
   const desktop = botTaskHost({ adapter, client, profile, human, policy:options.cua })
@@ -171,8 +173,10 @@ export function createPeerBot(options = {}) {
       } catch {}
     }
 
+    const board = await attachTaskBoard(client, profile, registration, options.boardDirectory)
+    beginBoard = board.begin
     initialized = true
-    return { peerId, human, registration }
+    return { peerId, human, registration: board.registration }
   }
 
   async function handleEnvelope(envelope, { emitReceipt = true, signal } = {}) {
@@ -233,7 +237,10 @@ export function createPeerBot(options = {}) {
       const longTermMemory = await loadLongTermMemory(profile)
       const humanContextPrompt = buildHumanContextPrompt(human)
 
-      const raw = await adapter.runTurn(session, envelope, {
+      const board = await beginBoard?.(envelope, session.kind === 'issue' ? 'issue' : null,
+        () => { toolCalls += 1 }, signal, session.issueId)
+      if (board) Object.assign(tools, board.tools)
+      const context = {
         bot: {
           peerId,
           profile,
@@ -243,9 +250,17 @@ export function createPeerBot(options = {}) {
         human,
         humanContextPrompt,
         tools,
+        boardTask: board?.boardTask,
         client,
         signal,
-      })
+      }
+      let raw
+      try {
+        raw = await adapter.runTurn(session, envelope, context)
+      } finally {
+        const status = raw == null ? 'failed' : raw.status || 'completed'
+        await board?.finish(signal?.aborted ? 'cancelled' : status)
+      }
 
       const durationMs = Math.max(0, Date.now() - startedAt)
       const metrics = {

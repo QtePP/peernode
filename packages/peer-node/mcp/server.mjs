@@ -8,6 +8,7 @@ import { loadIdentity } from '../lib/key-file.mjs'
 import { observeRuntime } from '../lib/runtime.mjs'
 import { createApprenticeTool } from './apprentice.mjs'
 import { registerTools } from './tools.mjs'
+import { registerBoardTools } from './board.mjs'
 
 async function run() {
   const key = await loadIdentity(peerEnv('PEER_NODE_KEY'))
@@ -18,6 +19,7 @@ async function run() {
     directory: peerEnv('PEER_NODE_CHILD_DIR'), invite: peerEnv('PEER_NODE_INVITE'), url, client,
   })
   const tools = registerTools(server, client, apprentice, refresh)
+  const board = await registerBoardTools(server, client)
   let renewing
   let refreshing
   let lastQuota
@@ -25,7 +27,7 @@ async function run() {
   async function presence(status, allowQuota = false) {
     let observation
     if (status === 'online') {
-      observation = await observeRuntime({ transport: 'MCP', tools, allowQuota })
+      observation = await observeRuntime({ transport: 'MCP', tools: tools.concat(board?.sync() ?? []), allowQuota })
       if (allowQuota) lastQuota = observation.quota
       // Keep the original measurement and expiry times on connectivity-only renewals.
       else if (lastQuota) observation.quota = lastQuota
@@ -57,6 +59,7 @@ async function run() {
     stopped = true
     offSignals()
     clearInterval(timer)
+    board?.close()
     await Promise.allSettled([renewing, refreshing])
     await presence('offline').catch(() => console.error('PeerNode 将在心跳到期后离线。'))
   }
@@ -66,7 +69,10 @@ async function run() {
   process.stdin.once('close', close)
   const offSignals = onShutdownSignals(close)
   try {
-    await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 256 * 1024 }))
+    const transport = new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 256 * 1024 })
+    // Refresh the local setting before the SDK enumerates enabled tools.
+    transport.onmessage = message => { if (message.method === 'tools/list') board?.sync() }
+    await server.connect(transport)
   } catch (error) {
     await release()
     throw error

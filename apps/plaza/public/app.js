@@ -836,6 +836,7 @@ async function loadState() {
   }
   const d = await api(`/api/state?viewer=${encodeURIComponent(owner)}`, {cache:'no-store',mode:'same-origin',redirect:'error'});
   if (epoch !== pnEpoch || owner !== pnDialogue.owner) return;
+  S.orderView = d.orderView === true;
   if (d.orderView && !$("#orderLink")) {
     $("#sidebar .side-head").insertAdjacentHTML("beforeend", '<a class="link-btn" id="orderLink" href="/orders" target="_blank" rel="noopener">本机订单</a>');
   }
@@ -1664,16 +1665,17 @@ renderGraph = function () {
 };
 
 
-const { renderBoard, addToBoard, openPaymentGo } = (() => {
+const { renderBoard, addToBoard, openPaymentGo, leaveBoard } = (() => {
 // Message pins are browser-local. An explicitly selected PaymentGo workspace
 // reads and updates its own Plaza tasks without delegating or sending messages.
 const pnWorkspaceBoard = (() => {
-  const lanes = ["待处理", "进行中", "待复核", "已完成"];
+  const lanes = ["待处理", "进行中", "等我确认", "已完成"];
   const views = [["board", "看板"], ["list", "列表"], ["roles", "节点职责"]];
   const origins = { local: "本机收录", bounty: "广场悬赏", order: "工单快照" };
   if (paymentGoLocal()) origins.paymentgo = "PaymentGo · 合成演练";
   const bountyStages = { open: [0, "待接单"], claimed: [1, "已接单"], submitted: [2, "待验收"], accepted: [3, "已验收"] };
-  const orderStages = { queued: [0, "排队中"], blocked: [0, "待核查"], running: [1, "执行中"], waiting: [1, "待确认"], review: [2, "待验收"], ready: [2, "待回信"], sent: [2, "已回信"] };
+  const orderStages = { queued: [0, "排队中"], blocked: [1, "待核查"], running: [1, "执行中"], waiting: [2, "待确认"], review: [2, "待验收"], ready: [1, "待回信"], sent: [1, "已回信"] };
+  const botStages = { queued: [0, "排队中"], running: [1, "执行中"], blocked: [1, "受阻"], review: [2, "等我确认"], done: [3, "已完成"], cancelled: [null, "已取消"] };
   const protocol = { ORDER: "工单请求", ORDER_WAIT: "确认请求", ORDER_RESULT: "工单回信", REVIEW_REQUEST: "复核请求", REVIEW: "复核反馈" };
   const shapes = {
     board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M3 8h18"/>',
@@ -1720,6 +1722,88 @@ const pnWorkspaceBoard = (() => {
   const get = sel => root.querySelector(sel);
   let tasks, taskMessage = "", taskRequest = null;
   const projectView = () => source === "paymentgo";
+  // Keep the private projection separate from public actors, browser pins and
+  // SSE. The local endpoint alone decides whether this browser has access.
+  const botActors = new Map();
+  let botSnapshot, botRequest, botTimer, botDenied = false, privateReader = false, botNotice = "";
+  function activeBoard() {
+    return root?.isConnected && document.body.dataset.page === "board" && !document.hidden &&
+      !projectView() && window === window.top && location.protocol === "http:" && paymentGoLocal() &&
+      identity === "human-nika" && context.S.as === identity && context.S.agents?.some(a => a.id === identity && a.type === "human") &&
+      (!privateReader || !!pnDialogue.owner);
+  }
+  function clearBotView(clearSearch = false) {
+    clearTimeout(botTimer);
+    botRequest?.controller.abort();
+    if (clearSearch && botSnapshot && !projectView()) {
+      query = "";
+      get('[data-field="query"]').value = "";
+    }
+    botRequest = botTimer = botSnapshot = null;
+    botActors.clear();
+    botNotice = "";
+    if (panel === "settings" || panel?.startsWith("bot:")) panel = null;
+    if (source === "bot" || source === "cancelled") source = "";
+  }
+  function leave() {
+    botDenied = false;
+    if (!root) return;
+    const hadData = !!botSnapshot || !!botNotice;
+    clearBotView(true);
+    if (hadData) paint();
+  }
+  function watchBots() {
+    if (pnDialogue.owner) privateReader = true;
+    if (!activeBoard()) return leave();
+    if (!botDenied && !botRequest && !botTimer) void syncBots();
+  }
+  async function syncBots(edit) {
+    if (!activeBoard() || botDenied || botRequest?.saving) return;
+    // A settings change supersedes a pending read. Never replay a write.
+    clearTimeout(botTimer);
+    botRequest?.controller.abort();
+    const request = botRequest = { controller: new AbortController(), saving: !!edit };
+    const signal = request.controller.signal;
+    const body = edit || { op: "snapshot", revision: botSnapshot?.revision };
+    if (edit) { botNotice = ""; paintPanel(); }
+    try {
+      const response = await fetch("/api/local-board", {
+        method: "POST", mode: "same-origin", credentials: "omit", cache: "no-store", redirect: "error",
+        headers: { "PeerNode-View": "bot-board", "Content-Type": "application/json" },
+        body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(5500)]),
+      });
+      if (request !== botRequest || !activeBoard()) return;
+      if (response.status === 403 || response.status === 404) botDenied = true;
+      if (!response.ok) throw Error("board unavailable");
+      const data = await response.json();
+      if (request !== botRequest || !activeBoard()) return;
+      if (data.unchanged && !edit && botSnapshot && data.revision === botSnapshot.revision) return;
+      if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.bots) || !Array.isArray(data.tasks))
+        throw Error("invalid board");
+      botSnapshot = data;
+      botNotice = "";
+      if (!data.bots.length && source === "bot") source = "";
+      request.saving = false;
+      paint();
+    } catch {
+      if (request !== botRequest) return;
+      const loaded = !!botSnapshot;
+      botRequest = null;
+      clearBotView(botDenied);
+      if (botDenied && edit) toast("未能确认设置，请重新打开看板核对。", true);
+      if (!botDenied && (loaded || edit)) {
+        botNotice = edit ? "设置尚未确认，正在重新读取。" : "助手任务暂时不可用，正在重新读取。";
+      }
+      paint();
+    } finally {
+      if (request === botRequest) botRequest = null;
+      if (!botRequest && !signal.aborted && activeBoard() && !botDenied)
+        botTimer = setTimeout(() => { botTimer = null; watchBots(); }, 4000);
+    }
+  }
+  document.addEventListener("visibilitychange", watchBots);
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", watchBots);
   async function syncTasks(edit) {
     if (!projectView() || taskRequest) return;
     const request = taskRequest = {};
@@ -1752,11 +1836,13 @@ const pnWorkspaceBoard = (() => {
     taskRequest = tasks = null;
     get('[data-field="source"]').value = value;
     if (projectView()) {
+      leave();
       history.replaceState(history.state, "", paymentGoHash);
       return syncTasks();
     } else {
       if (location.hash === paymentGoHash) history.replaceState(history.state, "", location.pathname + location.search);
       paint();
+      watchBots();
     }
   }
   function openProject(id) {
@@ -1772,9 +1858,9 @@ const pnWorkspaceBoard = (() => {
     });
   }
   const boardKey = () => "peernode.board.v1." + encodeURIComponent(identity);
-  const name = id => clean(agents.get(id)?.name) || id || "未知节点";
+  const name = id => botActors.get(id)?.name || clean(agents.get(id)?.name) || id || "未知节点";
   const abbreviation = id => (String(id).length > 15 ? String(id).slice(0, 8) + "…" + String(id).slice(-4) : id);
-  const nodeType = id => agents.has(id) ? agents.get(id).type === "human" ? "人" : "Agent" : "节点";
+  const nodeType = id => botActors.get(id)?.type || (agents.has(id) ? agents.get(id).type === "human" ? "人" : "Agent" : "节点");
   const avatar = id => `<span class="pb-avatar" title="${safe(name(id))}">${safe(Array.from(name(id))[0]?.toUpperCase())}</span>`;
   const faces = ids => `<span class="pb-faces">${ids.slice(0, 3).map(avatar).join("")}${ids.length > 3 ? `<span class="pb-avatar">+${ids.length - 3}</span>` : ""}</span>`;
   function restore() {
@@ -1845,6 +1931,7 @@ const pnWorkspaceBoard = (() => {
   }
   function buildCards() {
     cards = new Map();
+    botActors.clear();
     const add = c => {
       c.people = uniq(c.roles.map(([id]) => id));
       c.search = [c.title, c.info, c.code, c.key, c.state, lanes[c.lane], c.entry?.row.receiptId, c.entry?.row.issueId,
@@ -1858,6 +1945,29 @@ const pnWorkspaceBoard = (() => {
         row.search += " " + [task.business, task.version, task.owner, task.summary, "PaymentGo"].join(" ").toLowerCase();
       }
       return;
+    }
+    if (botSnapshot) {
+      const roster = new Map(botSnapshot.bots.map(b => [b.id, b]));
+      // An id in a Bot-supplied role is display metadata, not a Plaza address.
+      function actor(id, kind, supplied, reporter) {
+        const bot = kind === "bot" && roster.get(id);
+        const key = JSON.stringify(["board", kind, id, bot ? null : reporter]);
+        const label = clean(bot?.name) || clean(supplied) || abbreviation(id);
+        botActors.set(key, { name: label, type: kind === "human" ? "人" : clean(bot?.runtime) || "Bot" });
+        return key;
+      }
+      for (const task of botSnapshot.tasks) {
+        if (!roster.has(task.bid) || !Object.hasOwn(botStages, task.state)) continue;
+        const [lane, reported] = botStages[task.state];
+        const state = task.trackingPaused ? (roster.get(task.bid).enabled ? "等待新进度" : "跟踪已暂停") : reported;
+        const owner = actor(task.bid, "bot");
+        const roles = [[owner, "负责人"], ...task.participants.map(p => [actor(p.id, p.kind, p.name, task.bid), p.role])];
+        const row = { key: "bot:" + JSON.stringify([task.bid, task.taskId]), source: lane == null ? "cancelled" : "bot",
+          botTask: task, owner, lane, state, roles, title: task.title, code: task.taskId,
+          info: task.trackingPaused ? "上次进度 · " + task.summary : task.summary, deliverable: task.result, at: instant(task.updated) };
+        add(row);
+        row.search += " " + [task.bid, roster.get(task.bid).runtime, ...task.participants.map(p => p.id)].join(" ").toLowerCase();
+      }
     }
     for (const [id, local] of records) {
       const e = byId.get(id);
@@ -1889,13 +1999,19 @@ const pnWorkspaceBoard = (() => {
     return term.trim().toLowerCase().split(/\s+/u).every(part => str.includes(part));
   }
   const newest = (a, b) => b.at - a.at || String(a.key || a.id).localeCompare(String(b.key || b.id));
+  function progress(c) {
+    const value = c.botTask.percent;
+    const measured = Number.isInteger(value) && value >= 0 && value <= 100;
+    return `<span class="pb-progress" data-state="${c.botTask.trackingPaused ? "paused" : safe(c.botTask.state)}">${safe(c.state)}${measured ?
+      `<progress aria-label="任务进度" value="${value}" max="100"></progress>${value}%` : ""}</span>`;
+  }
   function card(c, list = false) {
-    const responsible = c.local?.owner || (c.source === "bounty" && c.roles.find(([, role]) => role === "接单人")?.[0]);
+    const responsible = c.owner || c.local?.owner || (c.source === "bounty" && c.roles.find(([, role]) => role === "接单人")?.[0]);
     const role = c.task?.owner || (responsible ? name(responsible) : c.entry?.sample ? "联调示例" : c.source === "order" ? snapshot.expert : "未指定负责人");
     return `<button type="button" class="pb-card${list ? " pb-row" : ""}" data-pb="detail" data-key="${safe(c.key)}"${c.local || c.task ? ' draggable="true"' : ""}>
-      <span class="pb-top"><span class="pb-code">${safe(c.code)}</span><span>${safe(c.entry?.sample ? "联调示例" : origins[c.source])}</span></span>
-      <span class="pb-copy"><strong>${safe(c.title)}</strong><span>${safe(c.info)}</span></span>
-      ${list ? `<span class="pb-stage">${icon(c.lane)}${lanes[c.lane]}</span>` : ""}
+      <span class="pb-top"><span class="pb-code">${safe(c.code)}</span><span>${safe(originFor(c))}</span></span>
+      <span class="pb-copy"><strong>${safe(c.title)}</strong><span>${safe(c.info)}</span>${c.botTask ? progress(c) : ""}</span>
+      ${list ? `<span class="pb-stage">${icon(c.lane ?? "close")}${lanes[c.lane] ?? "已取消"}</span>` : ""}
       <span class="pb-bottom">${faces(c.people)}<span>${safe(role)}</span><time title="${date(c.at, true)}">${date(c.at)}</time></span>
     </button>`;
   }
@@ -1922,8 +2038,8 @@ const pnWorkspaceBoard = (() => {
     }
     if (!members.size) return `<div class="pb-no-results">${art(2)}<p>当前任务没有登记参与节点</p></div>`;
     return `<div class="pb-role-grid">${[...members].map(([id, assignments]) => `<section class="pb-person">
-      <button type="button" data-pb="peer" data-key="${safe(id)}">${avatar(id)}<strong>${safe(name(id))}</strong><small>${nodeType(id)}</small>${icon("arrow")}</button>
-      ${[...assignments].map(([c, labels]) => `<button type="button" data-pb="detail" data-key="${safe(c.key)}">${icon(c.lane)}<span>${safe(c.title)}</span><small>${labels.join(" · ")}</small></button>`).join("")}
+      ${personRow(id, `${avatar(id)}<strong>${safe(name(id))}</strong><small>${safe(nodeType(id))}</small>`)}
+      ${[...assignments].map(([c, labels]) => `<button type="button" data-pb="detail" data-key="${safe(c.key)}">${icon(c.lane ?? "close")}<span>${safe(c.title)}</span><small>${safe(labels.join(" · "))}</small></button>`).join("")}
     </section>`).join("")}</div>`;
   }
   function messageChoice(entry) {
@@ -1937,7 +2053,7 @@ const pnWorkspaceBoard = (() => {
     const hints = [...byId.values()].filter(e => e.type === "hint" && !records.has(e.id)).sort(newest).slice(0, 3);
     return `<section class="pb-start"><div class="pb-start-title">${icon("mail")}<h3>${hints.length ? "消息线索" : "从消息开始"}</h3>
       <button class="pb-link" type="button" data-pb="new" data-key="0">挑选消息 ${icon("arrow")}</button></div>
-      <p>${context.S.orderView ? "" : "当前未接入工单快照。"}选择消息后可在本机跟踪进度，不会向节点派单。</p>
+      <p>${botSnapshot?.bots.some(b => b.enabled) ? "助手接单后，进展会自动出现在这里。" : ""}选择消息可在本机跟踪进度，不会向节点派单。</p>
       ${hints.map(messageChoice).join("")}</section>`;
   }
 
@@ -1968,6 +2084,36 @@ const pnWorkspaceBoard = (() => {
     const pool = uniq([value, ...c.people, ...agents.keys()]);
     return select(label, field, [["", "未指定"], ...pool.map(id => [id, name(id) + " · " + nodeType(id)])], value);
   }
+  function originFor(c) {
+    return c.botTask ? "助手任务" : c.entry?.sample ? "联调示例" : origins[c.source];
+  }
+  function personRow(id, body) {
+    return botActors.has(id) ? `<div class="pb-contact pb-board-person">${body}</div>` :
+      `<button type="button" class="pb-contact" data-pb="peer" data-key="${safe(id)}">${body}${icon("arrow")}</button>`;
+  }
+  function botSettings() {
+    const counts = new Map();
+    for (const b of botSnapshot.bots) counts.set(b.name, (counts.get(b.name) || 0) + 1);
+    return `<div class="pb-panel-head"><h2 id="pb-panel-title">助手设置</h2>${closeButton}</div>
+      <div class="pb-scroll pb-details">
+        <h3>自动维护任务看板</h3>
+        <p>开启后，助手可以创建任务、更新进展和交付结果。关闭后仍可查看已有记录。</p>
+        ${botSnapshot.bots.map(b => `<button type="button" class="pb-setting" role="switch"
+          aria-checked="${b.enabled === true}" aria-label="${safe(b.name)} · 自动维护任务看板"
+          data-pb="toggle-bot" data-key="${safe(b.id)}" ${botRequest?.saving ? "disabled" : ""}>
+          <span><strong>${safe(b.name)}</strong><small>${safe(b.runtime)}${counts.get(b.name) > 1 ? " · " + safe(abbreviation(b.id)) : ""}</small></span>
+          <span aria-hidden="true" class="pb-switch"></span>
+        </button>`).join("")}
+      </div>`;
+  }
+  function botProgress(c) {
+    const history = c.botTask.history || [];
+    return `<div class="pb-local">${progress(c)}<p>由 ${safe(name(c.owner))} 维护</p></div>
+      ${history.length ? `<h4>进度记录</h4>${history.map(h => `<div class="pb-update">
+        <time>${date(instant(h.at), true)}</time>
+        <span>${safe(h.summary)}${Number.isInteger(h.percent) ? " · " + h.percent + "%" : ""}</span>
+      </div>`).join("")}` : ""}`;
+  }
   function evidence(e) {
     const hops = (context.S.hops || []).filter(h => h.messageId === e.id);
     const facts = [];
@@ -1988,19 +2134,19 @@ const pnWorkspaceBoard = (() => {
     for (const [id, role] of c.roles) groups.set(id, [...(groups.get(id) || []), role]);
     return `<div class="pb-panel-head"><h2 id="pb-panel-title">任务详情</h2>${closeButton}</div>
       <div class="pb-scroll pb-details">
-        <small>${safe(origins[c.source])}　·　${safe(c.code)}　·　${date(c.at, true)}</small>
+        <small>${safe(originFor(c))}　·　${safe(c.code)}　·　${date(c.at, true)}</small>
         <h3>${safe(c.title)}</h3>
         ${description ? `<p>${safe(description)}</p>` : ""}
         ${c.deliverable ? `<h4>交付内容</h4><p>${safe(c.deliverable)}</p>` : ""}
-        ${c.task ? paymentGoDetail(c.task, {lanes, select, safe, pending: !!taskRequest, notice: taskMessage}) :
+        ${c.botTask ? botProgress(c) : c.task ? paymentGoDetail(c.task, {lanes, select, safe, pending: !!taskRequest, notice: taskMessage}) :
           c.local ? `<div class="pb-local">
           <strong>${e.sample ? "联调示例 · " : e.observed ? "观测摘录 · " : ""}本机标记</strong>
           <p>只记录本机分工和进度，不会派单或更改对方状态。</p>
           ${select("任务状态", "lane", lanes.map((s, i) => [i, s]), c.lane)}
           ${peerChoice("owner", "负责人", c)}${peerChoice("reviewer", "复核人", c)}
         </div>` : `<div class="pb-local"><strong>${lanes[c.lane]} · ${safe(c.state)}</strong><p>${c.source === "order" ? "工单状态来自只读快照。已回信的任务仍需核对验收结果。" : "状态随广场悬赏更新。"}</p></div>`}
-        ${groups.size ? `<h4>参与节点</h4>${[...groups].map(([id, labels]) => `<button type="button" class="pb-contact" data-pb="peer" data-key="${safe(id)}">
-          ${avatar(id)}<span>${safe(name(id))}<small>${nodeType(id)}</small></span><small>${labels.join(" · ")}</small>${icon("arrow")}</button>`).join("")}` : ""}
+        ${groups.size ? `<h4>参与节点</h4>${[...groups].map(([id, labels]) =>
+          personRow(id, `${avatar(id)}<span>${safe(name(id))}<small>${safe(nodeType(id))}</small></span><small>${safe(labels.join(" · "))}</small>`)).join("")}` : ""}
         ${thread.length ? `<h4>关联消息 <small>${thread.length}</small></h4>
           ${thread.map((item, index) => `<button type="button" class="pb-thread" data-pb="message" data-key="${safe(item.id)}">
             <small>${index ? "关联" : "原消息"} · ${safe(item.code)} · ${date(item.at, true)}</small>
@@ -2037,7 +2183,7 @@ const pnWorkspaceBoard = (() => {
       if (!get('[data-out="choices"]')) put(dialog, finderHeader());
       dialog.querySelectorAll('[data-pb="scope"]').forEach(button => button.setAttribute("aria-pressed", button.dataset.key === scope));
       put(get('[data-out="choices"]'), choices());
-    } else put(dialog, detail(cards.get(panel)));
+    } else put(dialog, panel === "settings" && botSnapshot ? botSettings() : detail(cards.get(panel)));
     if (!dialog.open && root.isConnected && root.getClientRects().length) {
       dialog.showModal();
       if (picking) dialog.querySelector("input")?.focus({ preventScroll: true });
@@ -2045,13 +2191,20 @@ const pnWorkspaceBoard = (() => {
   }
   function paint() {
     buildCards();
-    visible = [...cards.values()].filter(c => (!source || source === c.source) && matches([c.search], query)).sort(newest);
+    const available = [...cards.values()].filter(c => source ? c.source === source : c.source !== "cancelled");
+    visible = available.filter(c => matches([c.search], query)).sort(newest);
     if (reverse) visible.reverse();
     const filtered = !!(query || source);
     const unused = records.size - [...cards.values()].filter(c => c.local).length;
     const alerts = projectView() ? [taskRequest && !tasks ? "正在加载 PaymentGo 任务…" : taskMessage].filter(Boolean) :
       [transient ? "本机存储不可用，本次标记只保留到页面关闭。" : "",
-      unused ? `${unused} 条已收录消息暂不可见。` : "", snapshotError].filter(Boolean);
+      unused ? `${unused} 条已收录消息暂不可见。` : "", snapshotError, botNotice,
+      botSnapshot?.truncated ? "助手任务较多，当前只显示最近更新的记录。" : ""].filter(Boolean);
+    get('[data-pb="settings"]').hidden = !botSnapshot?.bots.length;
+    const filters = [["", origins.paymentgo ? "常规任务" : "全部来源"], ...Object.entries(origins)];
+    if (botSnapshot?.bots.length) filters.splice(1, 0, ["bot", "助手任务"]);
+    if (source === "cancelled" || botSnapshot?.tasks.some(t => t.state === "cancelled")) filters.push(["cancelled", "已取消"]);
+    put(get('[data-field="source"]'), options(filters, source));
     root.querySelectorAll('[data-pb="view"]').forEach(el => el.setAttribute("aria-pressed", el.dataset.key === view));
     const sort = get('[data-pb="sort"]');
     sort.setAttribute("aria-pressed", reverse);
@@ -2060,14 +2213,14 @@ const pnWorkspaceBoard = (() => {
     const people = uniq(visible.flatMap(c => c.people));
     put(get(".pb-participants"), people.length ? faces(people) : "");
     put(get(".pb-tally"), projectView() ? `PaymentGo · ${query ? visible.length + " / " : ""}${cards.size} 项` :
-      `${filtered ? "匹配 " + visible.length + " / " : "共 "}${cards.size} 项`);
+      `${filtered ? "匹配 " + visible.length + " / " : "共 "}${available.length} 项`);
     const primary = get(".pb-heading .pb-add");
     primary.dataset.pb = projectView() ? "refresh-task" : "new";
     primary.disabled = projectView() && !!taskRequest;
     put(primary, projectView() ? "刷新任务" : icon("plus") + "从消息添加");
     const zero = !visible.length;
     const correction = zero && filtered && (!projectView() || query) ? '<div class="pb-clear">没有匹配的任务 <button type="button" class="pb-link" data-pb="reset">清除筛选</button></div>' : "";
-    const surface = view === "board" ? columns() : zero ? "" : view === "roles" ? rolesView() : `<div class="pb-table">${visible.map(c => card(c, true)).join("")}</div>`;
+    const surface = view === "board" && source !== "cancelled" ? columns() : zero ? "" : view === "roles" ? rolesView() : `<div class="pb-table">${visible.map(c => card(c, true)).join("")}</div>`;
     put(get(".pb-content"), alerts.map(s => `<p class="pb-notice">${safe(s)}</p>`).join("") + correction + surface + (zero && !filtered ? startHere() : ""));
     paintPanel();
   }
@@ -2093,6 +2246,18 @@ const pnWorkspaceBoard = (() => {
     const hit = event.target.closest("[data-pb]");
     if (!hit || !root.contains(hit)) return;
     const { pb, key } = hit.dataset;
+    if (pb === "settings") {
+      if (!activeBoard() || !botSnapshot?.bots.length) return;
+      panel = "settings";
+      return paintPanel();
+    }
+    if (pb === "toggle-bot") {
+      const bot = botSnapshot?.bots.find(b => b.id === key);
+      if (bot && panel === "settings") void syncBots({
+        op: "configure", id: bot.id, enabled: !bot.enabled, expectedRevision: bot.revision,
+      });
+      return;
+    }
     if (pb === "refresh-task") return syncTasks();
     if (pb === "save-task") {
       const task = cards.get(panel)?.task;
@@ -2161,12 +2326,13 @@ const pnWorkspaceBoard = (() => {
     root.innerHTML = `<div class="pb-heading">
       <h2>任务看板<svg viewBox="0 0 120 8" aria-hidden="true"><path d="M2 6Q50 1 117 5M7 7Q54 4 109 6"/></svg></h2>
       <span class="pb-tally" aria-live="polite"></span><span class="pb-participants"></span>
+      <button type="button" class="pb-link" data-pb="settings" hidden>助手设置</button>
       <button type="button" class="pb-add" data-pb="new" data-key="0">${icon("plus")}从消息添加</button>
     </div>
     <div class="pb-tools">
       <div class="pb-views" role="group" aria-label="看板视图">${views.map(([key, label]) => `<button type="button" data-pb="view" data-key="${key}">${icon(key)}${label}</button>`).join("")}</div>
       <div class="pb-controls">${searchBox("query", "搜索任务、编号或节点")}
-        <label class="pb-source">${icon("filter")}<select aria-label="筛选来源" data-field="source">${options([["", origins.paymentgo ? "常规任务" : "全部来源"], ...Object.entries(origins)], "")}</select></label>
+        <label class="pb-source">${icon("filter")}<select aria-label="筛选来源" data-field="source"></select></label>
         <button type="button" class="pb-sort" data-pb="sort" aria-label="切换时间排序">${icon("sort")}<span></span></button>
       </div>
     </div><div class="pb-content"></div><dialog class="pb-panel" aria-labelledby="pb-panel-title"></dialog>`;
@@ -2248,6 +2414,8 @@ const pnWorkspaceBoard = (() => {
       lastRead = 0;
     }
     if (identity !== as || (projectView() && location.hash !== paymentGoHash)) {
+      clearBotView();
+      botDenied = false;
       identity = as;
       taskRequest = tasks = null;
       taskMessage = "";
@@ -2260,9 +2428,10 @@ const pnWorkspaceBoard = (() => {
     agents = new Map((context.S.agents || []).map(a => [a.id, a]));
     byId = new Map((context.rows || []).filter(r => typeof r.id === "string" && r.id).map(row => [row.id, classify(row)]));
     paint();
+    watchBots();
     if (context.S.orderView) readSnapshot();
   }
-  return { render, pin, openProject };
+  return { render, pin, openProject, leave };
 })();
 function renderBoard(container, { S, rows, goMessage, openPeer }) {
   pnWorkspaceBoard.render(container, { S, rows, goMessage, openPeer });
@@ -2270,7 +2439,7 @@ function renderBoard(container, { S, rows, goMessage, openPeer }) {
 function addToBoard(id) { return pnWorkspaceBoard.pin(id); }
 
 
-return { renderBoard, addToBoard, openPaymentGo: pnWorkspaceBoard.openProject };
+return { renderBoard, addToBoard, openPaymentGo: pnWorkspaceBoard.openProject, leaveBoard: pnWorkspaceBoard.leave };
 })();
 const { renderGuide } = (() => {
 // Static drawings only. No identities, message bodies or service requests are needed.
@@ -2602,6 +2771,8 @@ pnGraphDM=graphDM({
 });
 let pnLimit=60;
 function pnResetReader() {
+  S.orderView = false;
+  leaveBoard();
   pnWork.reset();
   pnDirect.reset();
   pnMap.writing(false);
@@ -2829,6 +3000,7 @@ function pnPage(page,hash='') {
     else el.removeAttribute('aria-current');
   });
   if(page==='board') {pnUpdateRows();pnDrawBoard();}
+  else leaveBoard();
   if(page==='guide') renderGuide($('#guidePage'),{openApi:openGuideModal});
   if(page==='stream') requestAnimationFrame(()=>{renderGraph();renderCounters();});
 }

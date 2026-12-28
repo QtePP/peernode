@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dialogueRoute, privateHistoryPath, localHistoryReader } from "./local-dialogue.mjs";
 import { paymentGoRoute } from "./paymentgo-tasks.mjs";
 import { inputDirectory, publishPaymentGo } from "./paymentgo-input.mjs";
+import { localBoardRoute } from "./local-board.mjs";
 import { ownerAccess } from "./console-policy.mjs";
 import { createCoordination, canMirror } from "./coordination.mjs";
 import { plazaConfig } from "./config.mjs";
@@ -2188,6 +2189,11 @@ async function handleApi(req, res, url) {
 const readingGuard = ownerAccess(process.env.PEERNODE_LOCAL_DIALOGUE);
 const coordination = createCoordination({adapter:process.env.PEERNODE_LOCAL_DIALOGUE,readState:()=>state,guard:readingGuard});
 const serveDialogue = dialogueRoute(process.env.PEERNODE_LOCAL_DIALOGUE,readingGuard);
+// A configured private reader must not fall back to the standalone OS-account policy.
+const serveLocalBoard = localBoardRoute({
+  checkA2AAuth,
+  guard: readingGuard || (process.env.PEERNODE_LOCAL_DIALOGUE ? () => { throw Error("owner required"); } : null),
+});
 const serveSources = personalSourcesRoute({ home: homedir(), checkA2AAuth });
 const servePaymentGo = paymentGoRoute(DATA_DIR, checkA2AAuth,
   tasks => publishPaymentGo(inputDirectory(DATA_DIR, process.env.PEERNODE_PAYMENTGO_INPUT_DIR), tasks));
@@ -2203,6 +2209,7 @@ const server = http.createServer(async (req, res) => {
       }
       res.setHeader("Cross-Origin-Resource-Policy","same-origin");
     }
+    if (url.pathname === "/api/local-board") return await serveLocalBoard(req, res);
     if (url.pathname === "/api/local-workspace") return await coordination(req, res);
     if (url.pathname === "/api/local-dialogue") return await serveDialogue(req, res);
     if (url.pathname === "/api/personal-sources") return await serveSources(req, res);

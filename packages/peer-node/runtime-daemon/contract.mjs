@@ -184,7 +184,7 @@ export function appendSessionExchange(session, userText, assistantText, maxMessa
  * Every adapter exposes:
  *   - name: string (e.g. 'gemini', 'freehand', 'dsh', 'codex', 'acp', 'custom-cli')
  *   - runtime: string (e.g. 'gemini', 'freehand', 'dsh', 'codex', 'acp', 'custom-cli')
- *   - executeTurn({ prompt, session, envelope, tools }): Promise<{ status, reply, summary, model?, usage?, artifacts?, checkpoint? }>
+ *   - executeTurn({ prompt, session, envelope, tools, boardTask }): Promise<{ status, reply, summary, model?, usage?, artifacts?, checkpoint? }>
  *   - createExecutor(): executor function compatible with PeerNode's runTurn(session, envelope, { executor })
  */
 export function defineRuntimeAdapter(adapter) {
@@ -193,9 +193,9 @@ export function defineRuntimeAdapter(adapter) {
   if (!adapter.runtime || typeof adapter.runtime !== 'string') throw new Error('RuntimeAdapter requires runtime')
   if (typeof adapter.executeTurn !== 'function') throw new Error(`RuntimeAdapter "${adapter.name}" requires executeTurn()`)
 
-  const createExecutor = () => async ({ session, envelope, tools }) => {
+  const createExecutor = () => async ({ session, envelope, tools, boardTask }) => {
     const prompt = String(envelope?.text ?? '').trim()
-    const res = await adapter.executeTurn({ prompt, session, envelope, tools })
+    const res = await adapter.executeTurn({ prompt, session, envelope, tools, boardTask })
     const reply = String(res?.reply ?? res?.summary ?? '').trim()
     return {
       status: res?.status || 'completed',

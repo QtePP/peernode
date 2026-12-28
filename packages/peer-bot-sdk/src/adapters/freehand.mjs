@@ -123,6 +123,7 @@ export function createFreehandBotAdapter(options = {}) {
           session,
           envelope,
           tools: ctx.tools,
+          boardTask: ctx.boardTask,
           bot: ctx.bot,
           human: ctx.human,
           signal: ctx.signal,

@@ -176,6 +176,63 @@ export interface StandardPeerTools {
   }): Promise<{ message: Record<string, unknown>; duplicate: boolean; acked: boolean; requestId: string }>
 }
 
+export interface BoardParticipant {
+  id: string
+  kind: 'bot' | 'human'
+  name?: string
+  role: string
+}
+
+export interface BoardProgress {
+  state: 'queued' | 'running' | 'review' | 'blocked' | 'cancelled' | 'done'
+  percent: number | null
+  summary: string
+}
+
+export interface BoardTask extends BoardProgress {
+  taskId: string
+  bid: string
+  title: string
+  revision: number
+  at: number
+  updated: number
+  participants: BoardParticipant[]
+  result?: string
+}
+
+export interface BoardResponse {
+  taskId: string
+  task: BoardTask
+  revision: number
+  duplicate: boolean
+  messages: Array<Record<string, unknown>>
+}
+
+export interface TaskBoardTools {
+  peernode_board_create(input: {
+    taskId: string
+    requestId: string
+    title: string
+    summary?: string
+    participants?: BoardParticipant[]
+  }): Promise<BoardResponse>
+  peernode_board_update(input: BoardProgress & {
+    taskId: string
+    requestId: string
+    expectedRevision: number
+    title?: string
+    participants?: BoardParticipant[]
+    result?: string
+  }): Promise<BoardResponse>
+  peernode_board_get(input: { taskId: string }): Promise<BoardResponse & {
+    history: Array<BoardProgress & { revision: number; at: number }>
+  }>
+  peernode_board_list(input?: { offset?: number; limit?: number }): Promise<{
+    items: BoardTask[]
+    messages: Array<Record<string, unknown>>
+  }>
+}
+
 export interface TurnContext {
   bot: {
     peerId: string
@@ -185,7 +242,9 @@ export interface TurnContext {
   }
   human: HumanIdentityBinding | null
   humanContextPrompt: string
-  tools: StandardPeerTools
+  tools: StandardPeerTools & Partial<TaskBoardTools>
+  /** The current explicit issue may already have a card. Update it rather than creating a second one. */
+  boardTask?: Readonly<Pick<BoardTask, 'taskId' | 'revision'>> | null
   client: PeerNodeClient | null
   signal?: AbortSignal
 }
@@ -307,6 +366,8 @@ export interface CreatePeerBotOptions {
   cua?: BotCuaPolicy
   adapter: BotAdapter
   profile: BotProfile
+  /** Private local Board directory for this host. Defaults to PEERNODE_BOARD_DIR or ~/.peernode/board. */
+  boardDirectory?: string
   human?: HumanIdentityBinding | null
   humanBindingFile?: string
   requireHumanBinding?: boolean

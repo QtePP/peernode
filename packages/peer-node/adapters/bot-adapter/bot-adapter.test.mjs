@@ -21,15 +21,19 @@ import { createPlazaTriage, handleDirectMessageOwner } from './triage.mjs'
 async function withIsolatedRelay(fn) {
   const dir = await mkdtemp(join(tmpdir(), 'pee1-relay-'))
   const relay = await createRelay({ directory: dir, port: 0 })
+  const prior = process.env.PEERNODE_BOARD_DIR
+  process.env.PEERNODE_BOARD_DIR = join(dir, 'board')
   try {
     await fn({ url: relay.url, dir })
   } finally {
+    if (prior === undefined) delete process.env.PEERNODE_BOARD_DIR
+    else process.env.PEERNODE_BOARD_DIR = prior
     await relay.close()
     await rm(dir, { recursive: true, force: true })
   }
 }
 
-test('Entry A: 1:1 DM -> registerBot (runtime & v1 compat) -> resolveSession -> runTurn (3 tools + metrics) -> emitReceipt + no relay wake loop', async () => {
+test('Entry A: 1:1 DM -> registerBot (runtime & v1 compat) -> resolveSession -> runTurn (7 tools + metrics) -> emitReceipt + no relay wake loop', async () => {
   await withIsolatedRelay(async ({ url }) => {
     const humanId = await createIdentity()
     const codexId = await createIdentity()
@@ -103,7 +107,7 @@ test('Entry A: 1:1 DM -> registerBot (runtime & v1 compat) -> resolveSession -> 
     assert.equal(sc1.sessionKey, `dm:${hReg.peerId}`)
     assert.equal(sc1.sessionId, sc2.sessionId, 'Consecutive DMs from same sender must reuse session')
 
-    // 3. runTurn with injected 3 standard tools + Harness Tax metrics + concurrent serialization + idempotency
+    // 3. runTurn with injected 3 messaging + 4 board tools + Harness Tax metrics + concurrent serialization + idempotency
     let execCount = 0
     const orderLog = []
     const bridgeEvents = []
@@ -133,7 +137,7 @@ test('Entry A: 1:1 DM -> registerBot (runtime & v1 compat) -> resolveSession -> 
     assert.equal(turnOutcome.status, 'completed')
     assert.equal(turnOutcome.duplicate, false)
     assert.equal(turnOutcome.metrics.toolCalls, 2)
-    assert.equal(turnOutcome.metrics.mountedToolCount, 3)
+    assert.equal(turnOutcome.metrics.mountedToolCount, 7)
     assert.equal(turnOutcome.metrics.usage.input_tokens, 120)
 
     // createCodexExecutor seam reuses runCodexTurn contract
@@ -179,7 +183,7 @@ test('Entry A: 1:1 DM -> registerBot (runtime & v1 compat) -> resolveSession -> 
     assert.equal(recRes.receipt.originalSeq, env1.seq)
     assert.equal(recRes.receipt.responsibleNode, cReg.peerId)
     assert.deepEqual(recRes.receipt.artifacts, ['/tmp/pee1-report.txt'])
-    assert.equal(recRes.receipt.metrics.mountedToolCount, 3)
+    assert.equal(recRes.receipt.metrics.mountedToolCount, 7)
     assert.equal(recRes.acked, true)
     assert.equal(bridgeEvents.length, 1)
 

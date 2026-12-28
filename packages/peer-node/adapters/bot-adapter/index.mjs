@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { boardForTurn, registerLocalBoard } from './board.mjs'
 import { runCodexTurn } from '../codex/turn.mjs'
 import { createExpertSessionResolver, createMemoryBotStateStore } from '../../session-expert/index.mjs'
 
@@ -62,7 +63,7 @@ export function extractIssueId(envelope) {
   return m ? m[1] : null
 }
 
-export async function registerBot(client, profile = {}) {
+export async function registerBot(client, profile = {}, { boardDirectory } = {}) {
   if (!client || typeof client.join !== 'function') throw new Error('registerBot requires a connected PeerNode client')
   const name = String(profile.name || '').trim()
   if (!name) throw new Error('registerBot requires profile.name')
@@ -128,6 +129,7 @@ export async function registerBot(client, profile = {}) {
     } catch {}
   }
 
+  const board = await registerLocalBoard(client, { kind, peerId, runtime }, boardDirectory)
   return {
     peerId,
     created: Boolean(joined.created),
@@ -137,7 +139,7 @@ export async function registerBot(client, profile = {}) {
     ownerPeerId: profileFields.ownerPeerId || node?.ownerPeerId || null,
     capabilities: {
       skills: node?.skills ?? profileFields.skills ?? [],
-      tools: node?.tools ?? profileFields.tools ?? [],
+      tools: [...new Set([...(node?.tools ?? profileFields.tools ?? []), ...board])],
       topics: node?.topics ?? profileFields.topics ?? [],
     },
     expert: { isExpert: false, source: 'session_emergent_only' },
@@ -359,12 +361,21 @@ export async function runTurn(session, envelope, options = {}) {
       })
       Object.assign(tools, extra)
     }
+    const source = options.boardDispatch === true ? 'dispatch' : session.kind === 'issue' ? 'issue' : null
+    const board = client && !isLoopOrReceiptMessage(envelope, client.id)
+      ? await boardForTurn(client, envelope, source, () => { toolCalls += 1 }, options.signal, session.issueId) : null
+    if (board) Object.assign(tools, board.tools)
     const mountedToolCount = Object.keys(tools).length
     let outcome
-    try { outcome = await executor({ session, envelope, tools }) }
-    finally { lifetime?.abort() }
-    if (usedDesktop && !String(outcome?.summary || outcome?.reply || '').trim()) {
-      outcome = { ...outcome, status: 'unconfirmed', summary: 'No independently checked desktop result.' }
+    try {
+      outcome = await executor({ session, envelope, tools, boardTask: board?.boardTask })
+      if (usedDesktop && !String(outcome?.summary || outcome?.reply || '').trim()) {
+        outcome = { ...outcome, status: 'unconfirmed', summary: 'No independently checked desktop result.' }
+      }
+    } finally {
+      // Release turn-local privileges before the observer can await another RPC.
+      lifetime?.abort()
+      await board?.finish(options.signal?.aborted ? 'cancelled' : outcome?.status)
     }
     const durationMs = Math.max(0, Date.now() - startedAt)
 

@@ -525,6 +525,21 @@ pre.json { background: #0f172a; color: #dbe4ff; border-radius: 9px; padding: 9px
 .pn-board .pb-thread svg {position:absolute;right:0;top:calc(50% - 8px)}
 .pn-board .pb-remove {border:1px solid var(--pb-line);border-radius:5px;font-size:13px;padding:8px 12px;color:#835046;margin-top:28px}
 .pn-board .pb-remove:hover {background:#f3ebe8}
+.pn-board [data-pb="settings"][hidden] {display:none}
+.pn-board .pb-heading [data-pb="settings"] {margin-left:0;padding:6px 0}
+.pn-board .pb-progress,.pn-board .pb-copy > .pb-progress {display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.6;color:var(--pb-accent);font-variant-numeric:tabular-nums}
+.pn-board .pb-progress progress {flex:1;min-width:24px;height:6px;accent-color:currentColor}
+.pn-board .pb-progress:is([data-state="review"],[data-state="blocked"]) {color:#8b5726}
+.pn-board .pb-progress:is([data-state="cancelled"],[data-state="queued"]) {color:var(--pb-muted)}
+.pn-board .pb-board-person,.pn-board .pb-setting,.pn-board .pb-update {display:flex;align-items:center;gap:10px;width:100%;min-width:0;text-align:left;padding:11px 0;border-bottom:1px dashed var(--pb-line);overflow-wrap:anywhere}
+.pn-board .pb-board-person > :last-child,.pn-board .pb-switch {margin-left:auto}
+.pn-board .pb-update {font-size:13px;align-items:baseline}
+.pn-board .pb-update time {flex:none;font:11px var(--pb-mono);color:var(--pb-muted)}
+.pn-board .pb-setting small {display:block;margin-top:4px}
+.pn-board .pb-switch {display:flex;align-items:center;flex:none;background:#a7a9a5;border-radius:13px;width:36px;height:21px;padding:3px}
+.pn-board .pb-switch::before {content:"";width:15px;height:15px;border-radius:50%;background:white}
+.pn-board .pb-setting[aria-checked="true"] .pb-switch {justify-content:flex-end;background:var(--pb-accent)}
+.pn-board .pb-setting:disabled {opacity:.6;cursor:wait}
 @container pb-workspace (max-width:900px) {
   .pn-board .pb-columns {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
   .pn-board .pb-empty {min-height:115px}
@@ -552,6 +567,10 @@ pre.json { background: #0f172a; color: #dbe4ff; border-radius: 9px; padding: 9px
   .pn-board .pb-row .pb-stage {grid-row:1;grid-column:2}
 }
 @container pb-workspace (max-width:505px) {
+  .pn-board .pb-heading {flex-wrap:wrap;gap:9px}
+  .pn-board .pb-heading h2 {margin-right:auto}
+  .pn-board .pb-heading [data-pb="settings"]:not([hidden]) + .pb-add {margin-left:0}
+  .pn-board .pb-update {display:grid;gap:5px}
   .pn-board .pb-participants {display:none}
   .pn-board .pb-add {margin-left:auto;padding:0 11px}
   .pn-board .pb-tally {display:none}

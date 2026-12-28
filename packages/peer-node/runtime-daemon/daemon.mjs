@@ -572,6 +572,7 @@ export async function createRuntimeDaemon(config = {}) {
           runtime: managed.runtime,
         })
         const outcome = await runTurn(session, envelope, {
+          boardDispatch: true,
           client: managed.client,
           executor: managed.executor,
           store: managed.sessionStore,

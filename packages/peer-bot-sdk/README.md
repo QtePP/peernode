@@ -23,6 +23,15 @@ PeerNode 通用 Bot SDK：统一 **两步绑定**（全局人类节点身份 + �
 - `runTurn(session, envelope, ctx)`
 - `emitReceipt(envelope, outcome, ctx)`
 
+### 任务看板
+
+Node.js 24 及以上的签名 Bot 注册后，SDK 会按本机「自动维护任务看板」开关提供额外的看板工具。无需另外导入文件。看板目录由宿主通过 `boardDirectory` 指定，也可使用 `PEERNODE_BOARD_DIR`，默认是 `~/.peernode/board`。要在本机 Plaza 看到更新，两端需使用同一私有目录。
+
+- 工单开始执行时，`ctx.boardTask` 提供现有卡片的 `taskId` 和 `revision`，相同来源和工单编号的后续回合沿用原卡。普通私聊、回执和重复投递不会自动新建任务。
+- `ctx.tools` 可选提供 `peernode_board_create`、`peernode_board_update`、`peernode_board_get` 和 `peernode_board_list`，运行时只能管理自己的卡片。Codex、DSH 和 Freehand 的自定义 runner 会收到相同的工具和卡片引用。纯命令行程序无法直接调用进程内函数。
+- 自动跟踪只写入匿名任务标识和状态。回合结束默认等用户确认，提交完成需要执行者提供安全可展示的结果和 100% 进度。不要在工具入参中放入私信正文、凭据或路径。
+- 未绑定签名身份、旧版 Node.js 或看板不可用时，SDK 仍保留通信能力。看板不会授予桌面操作权限。
+
 ## 三、快速运行
 
 ```bash

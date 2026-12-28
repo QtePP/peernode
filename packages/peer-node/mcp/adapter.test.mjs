@@ -32,7 +32,10 @@ async function setup(t, kind = 'bot') {
         TMP: process.env.TMP || tmpdir(),
       }
     : {}
-  const env = { ...winEnv, PEER_NODE_SERVER: relay.url, PEER_NODE_KEY: key }
+  const env = {
+    ...winEnv, PEER_NODE_SERVER: relay.url, PEER_NODE_KEY: key,
+    PEERNODE_BOARD_DIR: join(directory, 'board'),
+  }
   const target = ['--server', relay.url, '--key', key]
   await exec(process.execPath, [cli, 'join', ...target, '--origin', '临时工作区', '--name', '问询者', '--kind', kind], { env, windowsHide: true })
   await exec(process.execPath, [cli, 'offline', ...target], { env, windowsHide: true })
@@ -72,7 +75,7 @@ async function adapterClient(t, kind, withChildren = false) {
     if (!failure) return JSON.parse(value)
   }
 
-  return { tool, mcp, restart, ...peers }
+  return { tool, get mcp() { return mcp }, restart, ...peers }
 }
 
 test('MCP resumes the same identity from legacy settings, then prefers nonempty PeerNode values', async t => {
@@ -99,7 +102,7 @@ test('MCP resumes the same identity from legacy settings, then prefers nonempty 
 test('MCP stdio authenticates one CLI identity, supports private consultation and resumes without a resend', async t => {
   const { owner, expert, human, env, tool, mcp } = await adapterClient(t)
   const { tools } = await mcp.listTools()
-  assert.equal(tools.length, 25)
+  assert.equal(tools.length, 29)
   assert.equal(tools.find(tool => tool.name === 'node_session').annotations.readOnlyHint, false)
   assert.equal(tools.find(tool => tool.name === 'node_idle').annotations.readOnlyHint, false)
   assert.equal(tools.some(item => item.name === 'node_apprentice'), false)
@@ -110,7 +113,7 @@ test('MCP stdio authenticates one CLI identity, supports private consultation an
   assert.equal(snapshot.node.id, owner.id)
   assert.equal(snapshot.wallet.balance, 18)
   const sample = snapshot.observations.find(record => record.active && record.observation.transport === 'MCP')
-  assert.equal(sample.observation.toolCount, 25)
+  assert.equal(sample.observation.toolCount, tools.length)
   assert.deepEqual(sample.observation.tools.sort(), tools.map(item => item.name).sort())
   assert.equal(sample.observation.quota.status, 'unknown')
   assert.ok(sample.observation.runtime.startsWith('Node.js'))
@@ -409,7 +412,7 @@ test('MCP offers, settles or refunds credit holds, with independent acceptance a
 test('opt-in MCP apprentice uses independently earned credits once and stays offline across retries and restarts', async t => {
   const { owner, env, human, tool, mcp, restart } = await adapterClient(t, 'bot', true)
   const { tools } = await mcp.listTools()
-  assert.equal(tools.length, 26)
+  assert.equal(tools.length, 30)
   assert.equal(tools.find(item => item.name === 'node_apprentice').annotations.readOnlyHint, false)
   const sample = await tool('node_self')
   assert.ok(sample.observations.some(row => row.active && row.observation.tools.includes('node_apprentice')))
@@ -638,4 +641,131 @@ test('adapter refuses missing, symlinked and overexposed keys without printing f
     await chmod(key, 0o644)
     await reject(key)
   }
+})
+
+const boardToolsOf = async mcp => (await mcp.listTools()).tools.filter(t => t.name.startsWith('peernode_board_'))
+
+test('Board registers on signed Bot stdio, writes owned progress, and obeys owner opt-out across restarts', async t => {
+  const f = await adapterClient(t)
+  const tools = await boardToolsOf(f.mcp)
+  assert.deepEqual(tools.map(x => x.name).sort(), [
+    'peernode_board_create', 'peernode_board_get', 'peernode_board_list', 'peernode_board_update',
+  ])
+  for (const def of tools) {
+    assert.equal(def.annotations.readOnlyHint, /_(get|list)$/.test(def.name))
+    assert.equal(def.inputSchema.additionalProperties, false)
+    assert.ok(!Object.hasOwn(def.inputSchema.properties, 'actor'))
+  }
+  const create = { taskId: 'T1', requestId: 'new', title: '合成验收', participants: [
+    { id: 'owner', kind: 'human', role: '发起人', name: '访客' },
+  ] }
+  await f.tool('peernode_board_create', { ...create, actor: 'another' }, true)
+  const created = await f.mcp.callTool({ name: 'peernode_board_create', arguments: create })
+  assert.equal(created.isError ?? false, false)
+  assert.deepEqual(created.structuredContent, JSON.parse(created.content[0].text))
+  assert.equal(created.structuredContent.task.state, 'queued')
+  assert.ok(created.structuredContent.messages.some(m => m.createSurface))
+  assert.equal((await f.tool('peernode_board_create', create)).duplicate, true)
+  const update = { taskId: 'T1', requestId: 'progress', expectedRevision: 1, state: 'running', percent: 35, summary: '核对中' }
+  assert.equal((await f.tool('peernode_board_update', update)).revision, 2)
+  await f.tool('peernode_board_update', { ...update, requestId: 'old' }, true)
+  const read = await f.tool('peernode_board_get', { taskId: 'T1' })
+  assert.equal(read.task.percent, 35)
+  assert.equal((await f.tool('peernode_board_list')).items.length, 1)
+  const { openBotBoard } = await import('../board/store.mjs')
+  const db = openBotBoard({ directory: f.env.PEERNODE_BOARD_DIR })
+  try {
+    const [bot] = db.snapshot().bots
+    assert.equal(bot.id, read.task.bid)
+    const setEnabled = enabled => db.configure({
+      id: bot.id, enabled, expectedRevision: db.snapshot().bots[0].revision,
+    })
+    // A fresh tools/list reflects settings even before the next heartbeat.
+    setEnabled(false)
+    assert.deepEqual(await boardToolsOf(f.mcp), [])
+    setEnabled(true)
+    assert.equal((await boardToolsOf(f.mcp)).length, 4)
+    // A client may try to use its cached tool without listing it again.
+    setEnabled(false)
+    await f.tool('peernode_board_update', { ...update, requestId: 'denied', expectedRevision: 2 }, true)
+    assert.equal(db.snapshot().tasks[0].revision, 2)
+    assert.deepEqual(await boardToolsOf(f.mcp), [])
+    await f.restart()
+    assert.deepEqual(await boardToolsOf(f.mcp), [])
+    assert.equal((await f.tool('node_self')).node.id, f.owner.id)
+    setEnabled(true)
+    assert.equal((await boardToolsOf(f.mcp)).length, 4)
+    assert.equal((await f.tool('peernode_board_list')).items[0].percent, 35)
+    const finish = { ...update, requestId: 'finish', expectedRevision: 2, state: 'done', percent: 100 }
+    await f.tool('peernode_board_update', finish, true)
+    const done = await f.tool('peernode_board_update', { ...finish, result: '已完成合成验收' })
+    assert.equal(done.task.result, db.snapshot().tasks[0].result)
+    assert.equal(done.task.revision, 3)
+  } finally { db.close() }
+})
+
+test('Board checks the live runtime binding before each write, even with an open MCP client', async t => {
+  const f = await adapterClient(t)
+  assert.equal((await boardToolsOf(f.mcp)).length, 4)
+  const signed = await connect(f.env.PEER_NODE_SERVER, f.owner)
+  await signed.call({ op: 'profile', runtime: 'different-harness' })
+  await f.tool('peernode_board_create', { taskId: 'T1', requestId: 'stale', title: '失效身份' }, true)
+  const { openBotBoard } = await import('../board/store.mjs')
+  const db = openBotBoard({ directory: f.env.PEERNODE_BOARD_DIR })
+  try { assert.deepEqual(db.snapshot().tasks, []) } finally { db.close() }
+  assert.deepEqual(await boardToolsOf(f.mcp), [])
+  assert.equal((await f.tool('node_self')).node.id, f.owner.id)
+})
+
+test('Board never grants human or unregistered runtimes tools and a storage failure leaves node tools usable', async t => {
+  const human = await adapterClient(t, 'human')
+  assert.deepEqual(await boardToolsOf(human.mcp), [])
+  const bot = await adapterClient(t)
+  const signed = await connect(bot.env.PEER_NODE_SERVER, bot.owner)
+  await signed.call({ op: 'profile', runtime: '未登记' })
+  await bot.restart()
+  assert.deepEqual(await boardToolsOf(bot.mcp), [])
+  await signed.call({ op: 'profile', runtime: 'relay' })
+  await bot.restart()
+  assert.deepEqual(await boardToolsOf(bot.mcp), [])
+  await signed.call({ op: 'profile', runtime: 'CLI' })
+  bot.env.PEERNODE_BOARD_DIR = join(bot.key, 'invalid') // A regular file cannot be a parent directory.
+  await bot.restart()
+  assert.deepEqual(await boardToolsOf(bot.mcp), [])
+  assert.equal((await bot.tool('node_self')).node.id, bot.owner.id)
+})
+
+test('Board metadata on a second signed connection grants no control over the original task', async t => {
+  const f = await adapterClient(t)
+  assert.equal((await boardToolsOf(f.mcp)).length, 4)
+  const { openBotBoard } = await import('../board/store.mjs')
+  const db = openBotBoard({ directory: f.env.PEERNODE_BOARD_DIR })
+  try {
+    const firstKey = f.env.PEER_NODE_KEY
+    const otherKey = join(f.directory, 'partner.json')
+    await exec(process.execPath, [cli, 'join', '--server', f.env.PEER_NODE_SERVER, '--key', otherKey,
+      '--origin', '合成协作区', '--name', '协作节点', '--runtime', 'dsh'], { env: f.env, windowsHide: true })
+    f.env.PEER_NODE_KEY = otherKey
+    await f.restart()
+    const other = db.snapshot().bots.find(b => b.name === '协作节点')
+    assert.ok(other)
+    f.env.PEER_NODE_KEY = firstKey
+    await f.restart()
+    const ref = { taskId: 'same-id' }
+    const created = await f.tool('peernode_board_create', {
+      ...ref, title: '原节点负责', requestId: 'create', participants: [{ id: other.id, kind: 'bot', role: '协作' }],
+    })
+    assert.notEqual(created.task.bid, other.id)
+    f.env.PEER_NODE_KEY = otherKey
+    await f.restart()
+    assert.deepEqual((await f.tool('peernode_board_list')).items, [])
+    await f.tool('peernode_board_get', ref, true)
+    const update = { ...ref, requestId: 'check', expectedRevision: 1, state: 'review', percent: null, summary: '待核验' }
+    await f.tool('peernode_board_update', update, true)
+    await f.tool('peernode_board_create', { ...ref, title: '独立任务', requestId: 'create' })
+    assert.equal((await f.tool('peernode_board_update', update)).task.percent, null)
+    const tasks = db.snapshot().tasks
+    assert.equal(tasks.length, 2)
+    assert.equal(tasks.find(r => r.bid === created.task.bid).revision, 1)
+  } finally { db.close() }
 })

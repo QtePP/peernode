@@ -58,6 +58,7 @@ export function createDshBotAdapter(options = {}) {
         history: getSessionMessages(session),
         toolState,
         tools: ctx.tools,
+        boardTask: ctx.boardTask,
         session,
         envelope,
         bot: ctx.bot,

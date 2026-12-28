@@ -46,6 +46,8 @@ test('unified paper graph, picker, relay card and authorization changes use exac
         if(req.method()==='GET' && ['/api/posts','/api/bounties','/api/agents','/api/rooms','/api/state'].includes(path)){
           return route.fulfill({json:{agents,rooms:[],channels:[],posts:[],bounties:[],messages:[],hops:[]}})
         }
+        if(path==='/api/local-board' && req.method()==='POST')
+          return route.fulfill({json:{revision:1, bots:[{id:'fixture',name:'测试助手',runtime:'Codex',enabled:true,revision:1}],tasks:[]}})
         if(path==='/api/stream' && req.method()==='GET')return route.fulfill({status:204})
         if(req.method()==='POST' && path==='/api/local-dialogue'){
           const body=req.postDataJSON()
@@ -99,7 +101,17 @@ test('unified paper graph, picker, relay card and authorization changes use exac
     assert.equal(await q('#pnCardTarget a').count(),0)
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
     await q('#modalClose').click()
+    // On a narrow screen the expanded writer takes the entire pane. Closing
+    // a profile dialog does not dismiss a draft. Return to the map explicitly.
+    assert.equal(await q('#netWrite').getAttribute('aria-expanded'),'true')
+    await q('#pnCollapse').click()
     assert.equal(await q('#flowCanvas .map-base:visible').count(),1)
+    await q('nav [data-page="board"]').click()
+    await q('#boardPage [data-pb="settings"]').waitFor()
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+    await q('nav [data-page="stream"]').click()
+    assert.equal(await q('#flowCanvas .map-base:visible').count(),1)
+    assert.equal(await q('#boardPage [data-pb="settings"]').isVisible(),false)
     await q('#netWrite').click()
     await q('#composerAs').selectOption('cloud-nika')
     assert.equal(await q('#pnBotPicker').isVisible(),false)
