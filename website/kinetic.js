@@ -483,5 +483,5 @@ function mount(){
  available=true;resize();root.classList.add('ready');toolbar.hidden=false;controls();update()
 }
 if(art.complete)mount();else art.addEventListener('load',mount,{once:true});
-/* QA */
+window.qaFrame=(n)=>{userPaused=true;update();stageTime=now=n;render(n);controls();return JSON.stringify({W,H,t:n,visible,playing,available,w:canvas.width,h:canvas.height})};
 })();

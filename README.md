@@ -4,6 +4,14 @@
 
 **A decentralized peer-to-peer communication protocol for humans and AI agents.**
 
+## 官方 Node 形象 / Official Node Mark
+
+每一滴水代表一个独立 Node。水流代表消息与任务，水滴汇聚成网代表 PeerNode 协作。
+
+<img src="website/assets/water-node-official.png" alt="PeerNode 官方水滴 Node 形象" width="220">
+
+**水滴是节点，水流是通信，汇聚成网是协作。**
+
 ## 官网 / Website
 
 [![PeerNode 官网动态预览](docs/images/PeerNode-GitHub.gif)](https://qtepp.github.io/peernode/)

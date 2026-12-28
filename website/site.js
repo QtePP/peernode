@@ -5,10 +5,10 @@ const $$ = s => [...document.querySelectorAll(s)];
 const svg = id => `<svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><use href="#${id}"/></svg>`;
 const strings = {
  skip:['跳到正文','Skip to content'], nav1:['产品演示','Demo'], nav2:['连接设备','Devices'], nav3:['快速上手','Quick start'], nav4:['常见问题','FAQ'],
- download:['下载体验版','Download'],h1:['让你的 AI 助手','Your AI agents,'],accent:['一起干活','one team.'],
- sub:['把不同电脑上的 Bot 连成一支团队，一句话派活，随时看进度。','Give your team one brief. Follow the work across agents and computers.'],
+ download:['下载体验版','Download'],h1:['让每个节点','Every node'],accent:['汇成一张网','becomes one network.'],
+ sub:['从一滴水开始，沿着消息和任务汇聚成网。','Start as a drop. Flow through work. Become a network.'],
  try:['打开工作台','Open workspace'],watch:['观看演示','See it in action'],
- code:['代码写好了！','Code is ready!'],test:['测试通过！','Tests passed!'],
+ code:['开始汇聚！','Flow is moving!'],test:['网络已形成！','Network formed!'],
  runtimes:['运行时预览','Runtime preview'],demoTitle:['从一句话，到一份交付','From a brief to a result'],
  demoSub:['选一个场景，看看同一件事在对话、节点网络和看板里怎么推进。','Pick a scenario and follow one task across the map, chat and board.'],
  scenario0:['版本上线','Release'],scenario1:['资料调研','Research'],scenario2:['故障排查','Diagnostics'],
@@ -59,7 +59,7 @@ function toggleMenu(open){
 }
 function applyLanguage(){
  document.documentElement.lang=lang?'en':'zh-CN';
- document.title=lang?'PeerNode · Your AI agents, one team.':'PeerNode · 让你的 AI 助手一起干活';
+ document.title=lang?'PeerNode · Every node, one network.':'PeerNode · 让每个节点汇成一张网';
  $$('[data-text]').forEach(el=>el.textContent=tr(el.dataset.text));
  $('#langToggle span').textContent=lang?'中文':'EN';
  $('#langToggle').setAttribute('aria-label',lang?'简体中文':'English');
