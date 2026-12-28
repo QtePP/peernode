@@ -2,7 +2,7 @@ name: Deploy PeerNode website
 
 on:
   push:
-    branches: [ops-live]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
