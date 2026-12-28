@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#fcfbf7">
+<title>PeerNode · 让你的 AI 助手一起干活</title>
+<meta name="description" content="PeerNode 是一个多智能体协作工作台。在节点网络里连接助手，在对话里派活，在看板里查看进度和交付物。试用交互演示或下载离线版。">
+<meta property="og:title" content="PeerNode · 让你的 AI 助手一起干活">
+<meta property="og:description" content="一张节点网络，一条主对话，一份团队看板。">
+<meta property="og:type" content="website">
+<meta property="og:image" content="assets/team.webp">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="preload" href="assets/team.webp" as="image">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="demo.css">
+<script src="site.js" defer></script>
+<script src="kinetic.js" defer></script>
+</head>
+<body id="top">
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="dl" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+<symbol id="lang" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><ellipse cx="12" cy="12" rx="4.3" ry="9.3"/><path d="M3 12h18"/></symbol>
+<symbol id="menuicon" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+<symbol id="dots" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10.5 8-4 7.5M8 18h8m-2.5-10 4 7.5"/></symbol>
+<symbol id="msg" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 3v-3c-1.4-.5-2-1.5-2-3V7a3 3 0 0 1 3-3Z"/><path d="M8 9h8m-8 4h4"/></symbol>
+<symbol id="kanban" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 5v14M15 5v14"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6.5 4.8q0-2 1.9-1L21 11q1.6 1 0 2L8.4 20.2q-1.9 1-1.9-1Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+<symbol id="again" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+<symbol id="desk" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7h20"/></symbol>
+</defs></svg>
+<a class="skip" href="#main" data-text="skip">跳到正文</a>
+<header class="header">
+ <div class="bar width">
+ <a class="brand" href="#top"><img src="assets/mark.svg" width="35" height="35" alt="">PeerNode</a>
+ <nav id="nav" aria-label="导航">
+ <a href="#product" data-text="nav1">产品演示</a>
+ <a href="#connect" data-text="nav2">连接设备</a>
+ <button type="button" data-guide data-text="nav3">快速上手</button>
+ <a href="#faq" data-text="nav4">常见问题</a>
+ </nav>
+ <div class="utilities">
+ <button id="langToggle" aria-label="English"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#lang"/></svg><span>EN</span></button>
+ <a class="download btn small" href="workbench.html" download="PeerNode-Playground.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#dl"/></svg><span data-text="download">下载体验版</span></a>
+ <button id="menu" aria-label="菜单" aria-controls="nav" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#menuicon"/></svg></button>
+ </div>
+ </div>
+</header>
+<main id="main">
+ <section class="hero" aria-labelledby="headline">
+ <div class="paper" aria-hidden="true"></div>
+ <div class="heroCopy">
+  <h1 id="headline"><span data-text="h1">让你的 AI 助手</span><wbr><span class="paint"><span data-text="accent">一起干活</span><svg class="underline" viewBox="0 0 340 25" preserveAspectRatio="none" aria-hidden="true"><path fill="currentColor" d="M3 17Q91-1 234 4Q319 6 337 15Q340 17 332 17C231 10 135 9 7 23Q1 23 3 17Z"/><path d="M45 22C130 12 227 11 290 19" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg><svg class="rays" viewBox="0 0 55 53" aria-hidden="true"><path d="M7 26Q8 15 14 5M19 32Q32 15 40 14M26 45Q41 38 49 40" stroke="currentColor" stroke-width="5" fill="none" stroke-linecap="round"/></svg></span></h1>
+  <p class="sub" data-text="sub">把不同电脑上的 Bot 连成一支团队，一句话派活，随时看进度。</p>
+  <div class="heroActions">
+   <a class="btn primary app-launch" href="workbench.html#node"><span data-text="try">打开工作台</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#go"/></svg></a>
+   <button class="btn secondary" data-watch><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#play"/></svg><span data-text="watch">观看演示</span></button>
+  </div>
+ </div>
+ <div class="scene" id="scene">
+  <canvas id="motion" aria-hidden="true"></canvas>
+  <svg class="doodles" viewBox="0 0 1200 460" fill="none" aria-hidden="true">
+   <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M172 201C97 218 118 311 181 302M165 294Q171 303 184 302L173 316" stroke="#4e5262" stroke-width="2.4" transform="translate(-16 -8)"/>
+    <path d="M1023 169Q1076 168 1101 218C1126 270 1081 312 1053 313m10-13-13 13 17 8" stroke="#44534e" stroke-width="2.4" transform="translate(39 -8)"/>
+    <path class="air" d="M772 89C859 1 970 34 943 78S852 30 983 28Q1043 27 1077 66" stroke="#f49850" stroke-width="2.6" stroke-dasharray="7 8"/>
+    <g class="twinkle" stroke-width="3" stroke="#efa732"><path d="M397 85q16 1 17-22 1 19 17 21-16 0-17 20-1-18-17-19Z" fill="#ffcd62"/></g>
+    <path d="M75 376q13-2 14-17 1 15 13 16-13 1-14 16-1-13-13-15Z" fill="#8b9bf5" stroke="#7383d5" stroke-width="2.5"/>
+    <path d="M1138 117q10 0 12-17 2 16 14 17-10 0-14 16-2-15-12-16Z" fill="#faba4f" stroke="#eb9f36" stroke-width="2"/>
+    <path d="M842 179l6-18m5 25 14-8" stroke="#389689" stroke-width="4"/>
+    <path d="m156 97-12-14m5 29-17-4" stroke="#7181d0" stroke-width="4"/>
+    <path d="M1075 380l11-7m-2 18 12-3" stroke="#e88656" stroke-width="4"/>
+   </g>
+  </svg>
+  <div class="scene-team"><img class="team" src="assets/team.webp" fetchpriority="high" alt="三只毛毡 Bot 围在两台电脑旁协作，橙色毛线连接了它们。" width="1961" height="802" draggable="false"></div>
+  <div class="bubble code"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/></svg><span data-text="code">代码写好了！</span></div>
+  <div class="bubble test"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m7.5 12 3.2 3.1 6-6.1"/></svg><span data-text="test">测试通过！</span></div>
+ </div>
+ <div class="kineticControls" hidden>
+   <button id="motionToggle" aria-label="暂停动画"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#pause"/></svg></button>
+   <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="动画进度">
+   <button id="rate" aria-label="动画速度">1×</button><span class="separator"></span>
+   <button id="motionReplay" aria-label="重播动画"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#again"/></svg></button>
+ </div>
+ </section>
+ <section class="platforms" id="platforms" aria-label="运行时示例">
+ <div class="platformsInner width"><span class="platformLabel" data-text="runtimes">运行时预览</span><div class="logos"><span class="codex"><img width="24" height="24" src="assets/marks/codex.svg" alt="">Codex</span><span class="claude"><img width="24" height="24" src="assets/marks/claude.svg" alt="">Claude Code</span><span class="deepseek"><img width="24" height="24" src="assets/marks/deepseek.svg" alt="">DeepSeek</span><span class="gemini"><img width="24" height="24" src="assets/marks/gemini.svg" alt="">Gemini</span><span class="grok"><img width="24" height="24" src="assets/marks/grok.svg" alt="">Grok</span><span class="opencode"><img width="24" height="24" src="assets/marks/opencode.svg" alt="">opencode</span></div></div>
+ </section>
+
+ <section id="product" class="slice width">
+ <div class="eyebrow"><span></span>PLAYGROUND</div>
+ <h2 data-text="demoTitle">从一句话，到一份交付</h2>
+ <p class="support" data-text="demoSub">试着派一件事，看看消息、节点和任务看板如何一起更新。</p>
+ <div class="scenario" role="group" aria-label="选择场景">
+ <button data-use="0" aria-pressed="true" data-text="scenario0">版本上线</button>
+ <button data-use="1" aria-pressed="false" data-text="scenario1">资料调研</button>
+ <button data-use="2" aria-pressed="false" data-text="scenario2">故障排查</button>
+ </div>
+ <div class="showcase">
+  <div class="appFrame">
+   <div class="titlebar">
+    <span class="miniBrand"><img src="assets/mark.svg" alt="" width="22" height="22">PeerNode</span>
+    <div class="tabs" role="group" aria-label="工作台视图">
+      <button data-pane="node" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#dots"/></svg>Node</button>
+      <button data-pane="chat" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#msg"/></svg>Playground</button>
+      <button data-pane="board" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#kanban"/></svg>Board</button>
+    </div>
+    <button class="expand" data-open-app aria-label="打开工作台" title="打开工作台"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#up"/></svg></button>
+   </div>
+   <div class="stage" id="stage"></div>
+   <div class="control">
+    <button id="player" class="btn primary"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#play"/></svg><span data-text="start">开始派单</span></button>
+    <div class="track" aria-label="演示进度"></div>
+    <button id="replay" data-label="reset" aria-label="重新播放"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#again"/></svg></button>
+   </div>
+  </div>
+ </div>
+ <div class="afterDemo"><span data-text="offline">交互示例使用模拟数据</span><a href="workbench.html#dispatch" class="link"><span data-text="full">在工作台里试一试</span> <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#up"/></svg></a></div>
+ </section>
+
+ <section id="connect">
+ <div class="connectInner width">
+  <div class="connectArt"><img loading="lazy" src="assets/devices.webp" width="1536" height="1024" alt="通过橙色线缆相连的两台毛毡电脑"></div>
+  <div class="connectText">
+   <div class="eyebrow"><span></span>NODE</div>
+   <h2 data-text="devicesHead">不同电脑，同一支队伍</h2>
+   <p class="support" data-text="devicesCopy">把编程助手留在笔记本上，让测试助手使用另一台电脑。每只 Bot 都有自己的身份、会话和工具权限。</p>
+   <div class="machine" id="machine">
+    <div class="seg"><button data-loc="here" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#desk"/></svg><span data-text="local">本机</span></button><button data-loc="remote" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#dots"/></svg><span data-text="other">其他电脑</span></button></div>
+    <div id="deviceHere"><div class="machineLine"><span class="statusDot"></span><strong data-text="machineHere">我的电脑</strong><span>Codex</span></div></div>
+    <div id="deviceRemote" hidden><form id="hostForm" novalidate><input id="host" type="text" placeholder="node.example.org:3889" maxlength="320" autocomplete="off" spellcheck="false" aria-label="域名或 IP 地址"><button class="btn small primary" data-text="check">检查格式</button></form><div class="result" id="hostResult" role="status"></div></div>
+    <small data-text="deviceNote">这里只演示配置，不会向设备发送请求。</small>
+   </div>
+   <a class="link" href="workbench.html#demo-computer"><span data-text="machineTry">查看助手的电脑设置</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#up"/></svg></a>
+  </div>
+ </div>
+ </section>
+
+ <section id="faq" class="width questions">
+  <div class="questionTitle"><div class="eyebrow"><span></span>FAQ</div><h2 data-text="nav4">常见问题</h2><button class="link" data-guide><span data-text="guide">查看上手指南</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#go"/></svg></button></div>
+  <div id="answers"></div>
+ </section>
+ <section class="outro">
+  <div class="paper"></div>
+  <h2 data-text="outro">从你的第一个节点开始</h2>
+  <a class="btn primary app-launch" href="workbench.html#node"><span data-text="try">打开工作台</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#go"/></svg></a>
+ </section>
+</main>
+<footer class="width"><a class="brand" href="#top"><img src="assets/mark.svg" width="28" height="28" alt="">PeerNode</a><span data-text="edition">本地体验版 · 仅演示</span><button data-guide data-text="nav3">快速上手</button><a href="#top" class="link"><span data-text="top">回到顶部</span> ↑</a></footer>
+<dialog id="help" aria-labelledby="help-title"><div class="helpHead"><h2 id="help-title" data-text="nav3">快速上手</h2><button data-close aria-label="关闭"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button></div><div id="steps"></div><a href="workbench.html#dispatch" class="btn primary"><span data-text="sample">打开派单示例</span> <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#go"/></svg></a></dialog>
+<noscript>请启用 JavaScript 体验协作演示。<a href="workbench.html">打开 PeerNode 工作台</a></noscript>
+</body></html>
