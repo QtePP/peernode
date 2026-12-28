@@ -51,7 +51,7 @@ function bindingsByAddress(bindings) {
     check(row.revision == null || (Number.isSafeInteger(row.revision) && row.revision > 0), '角色版本无效')
     check(!roster.has(peerId) && !ids.has(key), '身份或签名地址重复', 409)
     ids.add(key)
-    roster.set(peerId, Object.freeze({ sid: key, address: peerId, role, kind, revision: row.revision ?? null,
+    roster.set(peerId, Object.freeze({ sid: key, address: peerId, role, kind, runtime: row.runtime, revision: row.revision ?? null,
       restricted: kind !== 'agent' || ['catalog','history','address-only','profile','signer'].includes(row.source) ||
         row.restricted !== false || row.revision == null ||
         row.signerOnly === true || !agentRuntime(row.runtime) || isTechnicalRuntime(row.runtime) ||

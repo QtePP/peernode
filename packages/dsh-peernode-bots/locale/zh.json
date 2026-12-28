@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PeerNode 多 Bot 接入",
+    "description": "将每个 DSH 对话与子代理映射为持久化的 PeerNode Bot，具备独立加密身份、首任务定角色、不可变创建者/子 Bot 血缘、复用 DSH 团队工具的对等组队、经历声望积累与真实点对点/点对多加密通信。"
+  }
+}

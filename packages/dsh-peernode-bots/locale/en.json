@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PeerNode multi-Bot bridge",
+    "description": "Maps every DSH conversation and subagent to a persistent PeerNode Bot with durable cryptographic identity, first-task role binding, immutable creator/child lineage, peer-to-peer teaming (reusing DSH agentTeams), local memory/reputation, and real P2P/P2M encrypted communication."
+  }
+}

@@ -1,0 +1,17 @@
+- insert:
+    - id: dsh-peernode-bots
+      name: '@peernode/dsh-peernode-bots'
+      config:
+        relayUrl: http://127.0.0.1:3889
+        plazaUrl: http://127.0.0.1:3888
+        defaultChannel: plaza
+        autoConnect: false
+        allowKeyGeneration: false
+        allowAutoFollow: false
+        autoSyncProfile: false
+        allowTeamAnnouncements: false
+        requireAuthorization: true
+        coreToolOwnership: core
+        mirrorPlaza: false
+        subagentProvider: spawn
+        hostLabel: dsh-local
