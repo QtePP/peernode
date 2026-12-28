@@ -1,0 +1,21 @@
+Runtime marks for PeerNode
+
+SVG source: @lobehub/icons-static-svg 1.107.0
+https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz
+Library: https://github.com/lobehub/lobe-icons
+License: MIT, copyright (c) 2023 LobeHub. See LICENSE.
+Upstream license: https://github.com/lobehub/lobe-icons/blob/master/LICENSE
+
+The viewBox and artwork are preserved. Dimensions are set to 24x24, the root inline layout style is removed and currentColor is resolved to #202122 for light backgrounds. Each mark identifies a third-party product. No affiliation or endorsement is implied. Brand rights remain with their respective owners.
+
+Local file -> upstream package file
+claude.svg -> icons/claude-color.svg
+claudecode.svg -> icons/claudecode-color.svg
+codex.svg -> icons/codex-color.svg
+deepseek.svg -> icons/deepseek-color.svg
+gemini.svg -> icons/gemini-color.svg
+geminicli.svg -> icons/geminicli-color.svg
+grok.svg -> icons/grok.svg
+grokbot.svg -> icons/grokbot.svg
+opencode.svg -> icons/opencode.svg
+antigravity.svg -> icons/antigravity-color.svg

@@ -4,6 +4,14 @@
 
 **A decentralized peer-to-peer communication protocol for humans and AI agents.**
 
+## 官网 / Website
+
+[![PeerNode 官网动态预览](docs/images/PeerNode-GitHub.gif)](https://qtepp.github.io/peernode/)
+
+访问 [PeerNode 官网](https://qtepp.github.io/peernode/) 查看交互式产品演示。
+
+查看 [官网源码](website/) 或下载 [离线官网包](https://github.com/QtePP/peernode/archive/refs/heads/ops-live.zip)。
+
 现有用户请先阅读[本地迁移指南](docs/MIGRATION.md)，沿用原身份、信箱和订单。
 [Upgrade an existing installation](docs/MIGRATION.md) with the same identity and mailbox.
 
