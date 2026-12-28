@@ -37,7 +37,7 @@ async function isolated(t) {
     t.after(() => board.close())
     return board
   }
-  return { client, turn, open, relay }
+  return { client, turn, open, relay, identitiesDir: join(root, 'identities') }
 }
 
 test('a signed Bot gains four scoped board methods and can explicitly supply an approved result', async t => {
@@ -123,10 +123,10 @@ test('human or unregistered turns do not acquire tools', async t => {
 })
 
 test('daemon dispatchParallel marks explicit work, without exposing its prompt or reply', async t => {
-  const { relay, open } = await isolated(t)
+  const { relay, open, identitiesDir } = await isolated(t)
   let available
   const daemon = await createRuntimeDaemon({
-    http: false, autoPoll: false, reportUrl: '', relayUrl: relay.url,
+    http: false, autoPoll: false, reportUrl: '', relayUrl: relay.url, identitiesDir,
     registry: { create: () => ({ createExecutor: () => ({ tools }) => {
       available = boardNames(tools)
       return { status: 'completed', reply: 'PRIVATE_RESULT' }
@@ -270,7 +270,7 @@ test('a last in-turn progress report must not strand completed or failed work in
 
 test('a standard runtime adapter updates the exact card already created by dispatchParallel', async t => {
   const { defineRuntimeAdapter } = await import('../../runtime-daemon/contract.mjs')
-  const { relay, open } = await isolated(t)
+  const { relay, open, identitiesDir } = await isolated(t)
   let ref
   const adapter = defineRuntimeAdapter({
     name: 'synthetic', runtime: 'codex',
@@ -284,7 +284,7 @@ test('a standard runtime adapter updates the exact card already created by dispa
     },
   })
   const daemon = await createRuntimeDaemon({
-    http: false, autoPoll: false, reportUrl: '', relayUrl: relay.url,
+    http: false, autoPoll: false, reportUrl: '', relayUrl: relay.url, identitiesDir,
     registry: { create: () => adapter },
     nodes: [{ slug: 'sample', identity: await createIdentity(), runtime: 'codex', replayExisting: true }],
   })
