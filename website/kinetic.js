@@ -217,9 +217,57 @@ function headline(t){
  const bar=paint.querySelector('.underline');
  bar.style.clipPath='inset(0 '+(100*(1-S(p,0,.55)))+'% 0 0)';
 }
+const networkMode=true;
+const netNodes=[
+ {x:600,y:72,c:'#ee652b',r:25},{x:315,y:163,c:'#557bd5',r:22},{x:885,y:163,c:'#2f9d89',r:22},
+ {x:145,y:292,c:'#9468c5',r:19},{x:1055,y:292,c:'#e2a42f',r:19},
+ {x:445,y:320,c:'#3b9cbb',r:20},{x:755,y:320,c:'#627eac',r:20}
+];
+const netEdges=[[0,1],[0,2],[1,3],[1,5],[2,4],[2,6],[5,6],[0,5],[0,6],[1,2]];
+const netParticles=Array.from({length:22},(_,i)=>({edge:i%netEdges.length,phase:(i*.173)%1,speed:.11+(i%5)*.018,dir:i%2?1:-1,c:i%3}));
+function netPoint(a,b,t){return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}}
+function waterDot(x,y,r,c,o=1){
+ ctx.save();ctx.globalAlpha=o;ctx.translate(x,y)
+ ctx.beginPath();ctx.moveTo(0,-r*1.28);ctx.bezierCurveTo(r*.82,-r*.55,r*.98,r*.25,0,r*1.08);ctx.bezierCurveTo(-r*.98,r*.25,-r*.82,-r*.55,0,-r*1.28);ctx.fillStyle=c;ctx.fill()
+ ctx.beginPath();ctx.ellipse(-r*.22,-r*.43,r*.18,r*.11,-.5,0,TAU);ctx.fillStyle='#ffffff99';ctx.fill()
+ ctx.restore()
+}
+function networkRender(t){
+ const pulse=.55+.45*Math.sin(t*2.1),grow=S(t,0,.8);
+ ctx.save();ctx.globalAlpha=grow;
+ const nodes=netNodes.map(n=>({x:mini?n.x*.5:n.x,y:mini?n.y*.95:n.y,c:n.c,r:(mini?.68:1)*n.r}));
+ const eScale=mini?.5:1;
+ for(const [a,b] of netEdges){
+  const p=nodes[a],q=nodes[b];
+  ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle='#8393b95c';ctx.lineWidth=mini?1.1:1.7;ctx.setLineDash([4,8]);ctx.lineDashOffset=-t*18;ctx.stroke()
+ }
+ ctx.setLineDash([]);
+ for(const p of netParticles){
+  const [a,b]=netEdges[p.edge],u=nodes[a],v=nodes[b];
+  let q=(p.phase+t*p.speed*p.dir)%1;if(q<0)q+=1;
+  const pos=netPoint(u,v,q),rr=mini?4.4:6.2;
+  waterDot(pos.x,pos.y,rr,[nodes[a].c,nodes[b].c,'#f4b044'][p.c],.48+.35*Math.sin(t*3+p.phase*9))
+ }
+ nodes.forEach((n,i)=>{
+  ctx.beginPath();ctx.arc(n.x,n.y,n.r+8+Math.sin(t*2+i)*1.5,0,TAU);ctx.strokeStyle=n.c+'42';ctx.lineWidth=1.6;ctx.stroke()
+  waterDot(n.x,n.y,n.r*.48,n.c,.96)
+  if(i===0||i===1||i===2){
+   word(i===0?'司枢':i===1?'Codex':'DSH',n.x,n.y+n.r+24,mini?10:13,560,'#424c54')
+  }
+ })
+ const event=clamp((t%5.5)/5.5);
+ if(event<.9){
+  const p=netPoint(nodes[0],nodes[1],S(event,0,.72));
+  const w=mini?68:110,h=mini?22:30;
+  round(p.x,p.y-38,w,h,8,'#fffefa','#303b3b',1.3);
+  word(event<.3?'派单':event<.63?'执行':'回传',p.x,p.y-38,mini?10:13,560,'#263234');
+ }
+ ctx.restore()
+}
+
 function render(time){
  en=document.documentElement.lang==='en';stageTime=time;
- const t=time;headline(t);
+ const t=time;headline(t);if(networkMode){networkRender(t);return;}
  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
  const pixel=scale*ratio;
  ctx.setTransform(pixel,0,0,pixel,margin*pixel,0);

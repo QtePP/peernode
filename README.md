@@ -6,7 +6,7 @@
 
 ## 官方 Node 形象 / Official Node Mark
 
-每一滴水代表一个独立 Node。水流代表消息与任务，水滴汇聚成网代表 PeerNode 协作。
+每一滴水代表一个独立 Node。水滴在网络中穿梭，水流代表消息与任务，节点汇聚成网代表 PeerNode 协作。
 
 <img src="website/assets/water-node-official.png" alt="PeerNode 官方水滴 Node 形象" width="220">
 
