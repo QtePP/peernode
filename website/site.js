@@ -4,10 +4,10 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const svg = id => `<svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><use href="#${id}"/></svg>`;
 const strings = {
- skip:['跳到正文','Skip to content'], nav1:['产品演示','Demo'], navWhy:['协作逻辑','How it flows'], nav2:['连接设备','Devices'], nav3:['快速上手','Quick start'], nav4:['常见问题','FAQ'],
+ skip:['跳到正文','Skip to content'], nav1:['产品演示','Demo'], navFlow:['信息流','Information flow'], nav2:['连接设备','Devices'], nav3:['快速上手','Quick start'], nav4:['常见问题','FAQ'],
  download:['下载体验版','Download'],h1:['人类给出问题','Human gives the question'],accent:['节点汇成产物','nodes become the artifact'],
  sub:['人类节点提供信源，Bot 吸收信息，水流穿过网络，最后汇成可验收的产物。','A human node provides the source. Bots absorb the signal. Water flows through the network and becomes a verifiable artifact.'],
- whyEyebrow:['NETWORK LOGIC','NETWORK LOGIC'],whyTitle:['让信息在节点之间收敛','Let information converge between nodes'],whySub:['一个人类节点给出问题，Bot 节点吸收上下文，最终留下可以验收的产物。','One human node gives the question. Bot nodes absorb context. The result is something you can review.'],
+ flowLink:['打开神经元信息流原型','Open neural flow prototype'],whyEyebrow:['NETWORK LOGIC','NETWORK LOGIC'],whyTitle:['让信息在节点之间收敛','Let information converge between nodes'],whySub:['一个人类节点给出问题，Bot 节点吸收上下文，最终留下可以验收的产物。','One human node gives the question. Bot nodes absorb context. The result is something you can review.'],
  whySource:['人类是信源','Human is the source'],whySourceSub:['问题从这里出发','The question starts here'],whyAbsorb:['Bot 吸收信息','Bots absorb information'],whyAbsorbSub:['每个运行时保持自己的身份','Each runtime keeps its identity'],whyReduce:['不确定性收敛','Uncertainty contracts'],whyReduceSub:['消息、任务和证据互相校验','Messages, tasks and evidence cross-check'],whyArtifact:['水滴汇成产物','Drops become an artifact'],whyArtifactSub:['最后交给人类验收','A human accepts the result'],
  try:['打开工作台','Open workspace'],watch:['观看演示','See it in action'],
  code:['开始汇聚！','Flow is moving!'],test:['网络已形成！','Network formed!'],
