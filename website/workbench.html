@@ -16890,7 +16890,7 @@ function pnWaterHumanMap({human,bots,links}){
  let out=pnMapView.markup({human,bots,links})
  const humanSize=pnWaterSize(volume.get(human.id)||1,58)
  out=out.replace(/<svg viewBox="0 0 148 148" class="pnHmPortrait"[\s\S]*?<\/svg>/,pnWaterDrop('#2d6cdf','human'))
- out=out.replace(/<div class="pnHmNode pnHmMe"([^>]*)>/,'<div class="pnHmNode pnHmMe" style="--water-size:'+humanSize+'px"$1>')
+ out=out.replace(/<div class="pnHmNode pnHmMe"([^>]*)>/,'<div class="pnHmNode pnHmMe" data-water-volume="'+String(volume.get(human.id)||1)+'" style="--water-size:'+humanSize+'px"$1>')
  let index=0
  out=out.replace(/<span class="pnHmFace">[\s\S]*?<\/span>/g,()=>{
   const b=bots[index++]||bots[0]
