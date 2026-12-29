@@ -79,11 +79,12 @@ function drawGrid(){ctx.save();ctx.fillStyle='#93adb31c';for(let y=24;y<H;y+=18)
 function line(a,b,weight,active){ctx.save();ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=active?'#5d6a7085':'#727a7d35';ctx.lineWidth=active?1.5+weight*2:.75;ctx.setLineDash(active?[]:[2,7]);ctx.stroke();ctx.restore()}
 function drawDenseNetwork(now,active){
  ctx.save();
- for(const [ai,bi,w] of denseEdges){const a=denseNodes[ai],b=denseNodes[bi];const A={x:a.x*W,y:a.y*H},B={x:b.x*W,y:b.y*H};const hot=started&&phase>.22&&phase<.84&&(ai%11===0||bi%17===0);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.strokeStyle=hot?'#4e9fa866':'#7d858738';ctx.lineWidth=hot?1.15:0.55;ctx.stroke()}
- for(const n of denseNodes){const x=n.x*W,y=n.y*H,r=1.1+n.weight*1.45;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=started&&phase>.22&&phase<.84&&n.weight>.72?'#4b9ba9b5':'#6d73747f';ctx.fill();if(n.weight>.88){ctx.beginPath();ctx.arc(x,y,r+3,0,Math.PI*2);ctx.strokeStyle='#a4b8bb2a';ctx.lineWidth=.7;ctx.stroke()}}
+ const breath=.5+.5*Math.sin(now*.00105),activeField=started&&phase>.22&&phase<.84;
+ for(const [ai,bi,w] of denseEdges){const a=denseNodes[ai],b=denseNodes[bi];const A={x:a.x*W,y:a.y*H},B={x:b.x*W,y:b.y*H};const local=.5+.5*Math.sin(now*.0011+ai*.17);const hot=activeField&&(ai%11===0||bi%17===0);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.strokeStyle=hot?'#4e9fa6'+Math.round((70+local*55)).toString(16):'#7d8587'+Math.round(35+breath*22).toString(16);ctx.lineWidth=hot?1.15+local*.45:.55+breath*.18;ctx.stroke()}
+ for(const n of denseNodes){const x=n.x*W,y=n.y*H,local=.5+.5*Math.sin(now*.00115+n.x*19+n.y*13),r=(1.1+n.weight*1.45)*(1+local*.13);ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=activeField&&n.weight>.72?'#4b9ba9'+Math.round(120+local*70).toString(16):'#6d7374'+Math.round(95+breath*40).toString(16);ctx.fill();if(n.weight>.88){ctx.beginPath();ctx.arc(x,y,r+3+local*1.2,0,Math.PI*2);ctx.strokeStyle='#a4b8bb'+Math.round(28+breath*20).toString(16);ctx.lineWidth=.7;ctx.stroke()}}
  ctx.restore()
 }
-function neuronNode(n,active,now){const p=pos(n),r=Math.min(W,H)*.031;ctx.save();
+function neuronNode(n,active,now){const p=pos(n),r=Math.min(W,H)*.031*(1+.035*Math.sin(now*.00115+p.x*.012+p.y*.008));ctx.save();
  ctx.beginPath();ctx.arc(p.x,p.y,r*1.55,0,Math.PI*2);ctx.strokeStyle=(active?'#4e9eaa':'#8b9699')+'45';ctx.lineWidth=2;ctx.stroke();
  for(let i=0;i<7;i++){const a=i/7*Math.PI*2,rr=r*(1.45+.24*Math.sin(i*2.4));ctx.beginPath();ctx.moveTo(p.x+Math.cos(a)*r*.7,p.y+Math.sin(a)*r*.7);ctx.lineTo(p.x+Math.cos(a)*rr,p.y+Math.sin(a)*rr);ctx.strokeStyle=(active?'#4e9eaa':'#7d888b')+'85';ctx.lineWidth=1.5;ctx.stroke()}
  const g=ctx.createRadialGradient(p.x-r*.3,p.y-r*.5,r*.08,p.x+r*.2,p.y+r*.3,r*1.1);g.addColorStop(0,'#f8ffff');g.addColorStop(.23,active?'#7fb9c1':'#aeb9bb');g.addColorStop(.7,n.color);g.addColorStop(1,'#364348');ctx.fillStyle=g;ctx.shadowColor='#2b596644';ctx.shadowBlur=active?16:7;ctx.shadowOffsetY=4;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill();ctx.shadowColor='transparent';
