@@ -235,7 +235,7 @@ function heroBuild(){
  const rx=W*(mini?.37:.43),ry=H*(mini?.37:.42),cx=W*(mini?.47:.49),cy=H*.52;
  let seed=17041;const random=()=>{const q=heroRand(seed);seed=q[0];return q[1]};
  heroCore=heroCoreSpec.map(n=>({...n,x:n.u*W,y:n.v*H,r:(mini?.72:1)*n.r}));heroSources=heroSourceSpec.map(n=>({...n,x:n.u*W,y:n.v*H,r:mini?4.5:6}));heroInner=[];heroOuter=[];heroLinks=[];heroLearned=[];
- const innerCount=mini?330:760,outerCount=mini?520:1400,golden=Math.PI*(3-Math.sqrt(5));
+ const innerCount=mini?96:220,outerCount=mini?220:520,golden=Math.PI*(3-Math.sqrt(5));
  for(let i=0;i<innerCount;i++){
   const a=i*golden-.79,r=Math.sqrt((i+.5)/innerCount),x=cx+Math.cos(a)*rx*.78*r,y=cy+Math.sin(a)*ry*.78*r;
   heroInner.push({x,y,w:.2+random()*.8,seed:i})
@@ -245,9 +245,9 @@ function heroBuild(){
   heroOuter.push({x,y,w:.2+random()*.8,seed:i})
  }
  for(let i=0;i<heroInner.length;i++){
-  if(i>0)heroLinks.push([i,i-1]);
-  if(i>14)heroLinks.push([i,i-14]);
-  if(i%5===0)heroLinks.push([i,Math.max(0,i-Math.floor(random()*27+5))]);
+  if(i>0&&i%2===0)heroLinks.push([i,i-1]);
+  if(i>14&&i%4===0)heroLinks.push([i,i-14]);
+  if(i%9===0)heroLinks.push([i,Math.max(0,i-Math.floor(random()*27+5))]);
  }
  heroSources=heroSourceSpec.map((n,i)=>({...n,x:n.u*W,y:n.v*H,r:mini?4.5:6,target:(i*173+41)%heroInner.length}));
  for(let i=0;i<7;i++)heroLearned.push([Math.floor((i*109+47)%heroInner.length),Math.floor((i*109+95+i*19)%heroInner.length)]);
@@ -272,7 +272,7 @@ function networkRender(t){
  // Quiet perimeter. These are individually re-rendered every frame, with no lines.
  for(const p of heroOuter){const local=Math.sin(t*.7+p.seed*.17),r=(.65+p.w*1.05)*(1+.08*local);ctx.beginPath();ctx.arc(p.x,p.y,r,0,TAU);ctx.fillStyle='#697274'+Math.round(105+breath*35).toString(16);ctx.fill()}
  // Active internal synapses. Near-neighbour edges keep the field readable.
- for(const [a,b] of heroLinks){const A=heroInner[a],B=heroInner[b];const local=.5+.5*Math.sin(t*.72+a*.13);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.strokeStyle='#7c8587'+Math.round(58+local*42).toString(16);ctx.lineWidth=.62+breath*.16;ctx.stroke()}
+ for(const [a,b] of heroLinks){const A=heroInner[a],B=heroInner[b];const local=.5+.5*Math.sin(t*.72+a*.13);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.strokeStyle='#7c8587'+Math.round(42+local*30).toString(16);ctx.lineWidth=.58+breath*.12;ctx.stroke()}
  const growth=smooth(phase,.26,.68);
  for(const [a,b] of heroLearned){const A=heroInner[a],B=heroInner[b];ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.quadraticCurveTo((A.x+B.x)/2,(A.y+B.y)/2-12,B.x,B.y);ctx.strokeStyle='#13a2b5'+Math.round(growth*130).toString(16);ctx.lineWidth=.65+growth*1.2;ctx.stroke();if(growth>.2){ctx.beginPath();ctx.arc((A.x+B.x)/2,(A.y+B.y)/2-12,2+growth*2,0,TAU);ctx.fillStyle='#49c0ca';ctx.fill()}}
  if(forward&&phase>.20&&phase<.73){for(let i=0;i<heroLearned.length;i++){const [a,b]=heroLearned[i],A=heroInner[a],B=heroInner[b];heroSlimeTrail(A,B,(i%2?.09:-.09),smooth(phase,.2+i*.02,.54+i*.02),'#1ba6b8')}}
