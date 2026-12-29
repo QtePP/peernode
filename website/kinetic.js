@@ -227,13 +227,14 @@ const heroCoreSpec=[
  {u:.965,v:.52,c:'#747b7a',r:26,label:'产物',en:'Artifact',kind:'artifact'}
 ];
 const heroEdgeSpec=[[0,1],[0,2],[0,3],[1,4],[2,4],[3,4],[4,5]];
-let heroCore=[],heroInner=[],heroOuter=[],heroLinks=[],heroKey='';
+const heroSourceSpec=[{u:.05,v:.25,label:'Human',c:'#3f5c66'},{u:.08,v:.74,label:'Channel',c:'#6a7478'},{u:.24,v:.07,label:'Codex',c:'#526b73'},{u:.23,v:.93,label:'Device',c:'#687478'}];
+let heroCore=[],heroInner=[],heroOuter=[],heroLinks=[],heroLearned=[],heroSources=[],heroKey='';
 const heroRand=(seed)=>{let x=(seed*1664525+1013904223)>>>0;return [x,x/4294967296]};
 function heroBuild(){
  const key=[W,H,mini].join('/');if(heroKey===key)return;heroKey=key;
  const rx=W*(mini?.37:.43),ry=H*(mini?.37:.42),cx=W*(mini?.47:.49),cy=H*.52;
  let seed=17041;const random=()=>{const q=heroRand(seed);seed=q[0];return q[1]};
- heroCore=heroCoreSpec.map(n=>({...n,x:n.u*W,y:n.v*H,r:(mini?.72:1)*n.r}));heroInner=[];heroOuter=[];heroLinks=[];
+ heroCore=heroCoreSpec.map(n=>({...n,x:n.u*W,y:n.v*H,r:(mini?.72:1)*n.r}));heroSources=heroSourceSpec.map(n=>({...n,x:n.u*W,y:n.v*H,r:mini?4.5:6}));heroInner=[];heroOuter=[];heroLinks=[];heroLearned=[];
  const innerCount=mini?330:760,outerCount=mini?520:1400,golden=Math.PI*(3-Math.sqrt(5));
  for(let i=0;i<innerCount;i++){
   const a=i*golden-.79,r=Math.sqrt((i+.5)/innerCount),x=cx+Math.cos(a)*rx*.78*r,y=cy+Math.sin(a)*ry*.78*r;
@@ -248,6 +249,8 @@ function heroBuild(){
   if(i>14)heroLinks.push([i,i-14]);
   if(i%5===0)heroLinks.push([i,Math.max(0,i-Math.floor(random()*27+5))]);
  }
+ heroSources=heroSourceSpec.map((n,i)=>({...n,x:n.u*W,y:n.v*H,r:mini?4.5:6,target:(i*173+41)%heroInner.length}));
+ for(let i=0;i<7;i++)heroLearned.push([Math.floor((i*109+47)%heroInner.length),Math.floor((i*109+95+i*19)%heroInner.length)]);
 }
 function heroNeuron(x,y,r,c,active,t){
  const pulse=1+.035*Math.sin(t*.78+x*.01+y*.006);r*=pulse;ctx.save();
@@ -257,13 +260,22 @@ function heroNeuron(x,y,r,c,active,t){
 }
 function heroSource(x,y,r,active,t){ctx.save();ctx.beginPath();ctx.arc(x,y,r*1.55,0,TAU);ctx.strokeStyle='#727d8145';ctx.lineWidth=2;ctx.stroke();const g=ctx.createRadialGradient(x-r*.35,y-r*.55,r*.08,x+r*.2,y+r*.25,r);g.addColorStop(0,'#fff');g.addColorStop(.25,'#b4c1c3');g.addColorStop(1,'#4a555a');ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r*(1+.03*Math.sin(t*.7)),0,TAU);ctx.fill();ctx.beginPath();ctx.arc(x,y,r*.23,0,TAU);ctx.fillStyle=active?'#f1d879':'#eef4ef';ctx.fill();ctx.restore()}
 function heroArtifact(x,y,r,active){const w=r*3.2,h=r*1.55;round(x-w/2,y-h/2,w,h,11,'#fffdf3',active?'#788381':'#7a817f',1.45);ctx.beginPath();ctx.arc(x-w*.27,y,4.4,0,TAU);ctx.fillStyle=active?'#d99c2c':'#697578';ctx.fill();ctx.beginPath();ctx.moveTo(x-w*.08,y);ctx.lineTo(x+w*.04,y+h*.18);ctx.lineTo(x+w*.27,y-h*.2);ctx.strokeStyle=active?'#d99c2c':'#697578';ctx.lineWidth=2.4;ctx.stroke()}
+function heroCurvePoint(a,b,bend,t){const cx=(a.x+b.x)/2+(a.y-b.y)*bend,cy=(a.y+b.y)/2+(b.x-a.x)*bend,u=1-t;return {x:u*u*a.x+2*u*t*cx+t*t*b.x,y:u*u*a.y+2*u*t*cy+t*t*b.y}}
+function heroSlimeTrail(a,b,bend,progress,color){if(progress<=0)return;for(let i=7;i>=0;i--){const f=Math.max(0,progress-i*.035),p=heroCurvePoint(a,b,bend,Math.min(1,f)),q=heroCurvePoint(a,b,bend,Math.max(0,f-.1)),size=(1-i/8)*(mini?2.2:4.2);ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(p.x,p.y);ctx.strokeStyle=color+Math.round((1-i/8)*150).toString(16);ctx.lineWidth=size;ctx.lineCap='round';ctx.stroke();ctx.beginPath();ctx.arc(p.x,p.y,size*.58,0,TAU);ctx.fillStyle=color;ctx.fill()}}
+function slimeCaption(text){word(text,mini?300:600,mini?390:378,mini?10:12,600,'#347d87')}
 function networkRender(t){
  heroBuild();const cycle=((t%8)+8)%8,forward=cycle<4,phase=forward?cycle/4:(cycle-4)/4,breath=.5+.5*Math.sin(t*.75),active=forward?phase:1-phase;
  ctx.save();ctx.globalAlpha=1;const core=heroCore;
+ // Multiple external source points inject packets into the nearest local field.
+ for(const source of heroSources){const pulse=.5+.5*Math.sin(t*.9+source.x);ctx.beginPath();ctx.arc(source.x,source.y,source.r*(1+.18*pulse),0,TAU);ctx.fillStyle=source.c+'cc';ctx.fill();ctx.strokeStyle='#ffffffaa';ctx.lineWidth=1;ctx.stroke();if(!mini)word(source.label,source.x,source.y+18,9,540,'#64757b')}
+ if(forward&&phase<.72){for(const source of heroSources){const target=heroInner[source.target];if(target)heroSlimeTrail({x:source.x,y:source.y},target,(source.target%2?.12:-.12),clamp(phase/.3),source.c)}}
  // Quiet perimeter. These are individually re-rendered every frame, with no lines.
  for(const p of heroOuter){const local=Math.sin(t*.7+p.seed*.17),r=(.65+p.w*1.05)*(1+.08*local);ctx.beginPath();ctx.arc(p.x,p.y,r,0,TAU);ctx.fillStyle='#697274'+Math.round(105+breath*35).toString(16);ctx.fill()}
  // Active internal synapses. Near-neighbour edges keep the field readable.
  for(const [a,b] of heroLinks){const A=heroInner[a],B=heroInner[b];const local=.5+.5*Math.sin(t*.72+a*.13);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.strokeStyle='#7c8587'+Math.round(58+local*42).toString(16);ctx.lineWidth=.62+breath*.16;ctx.stroke()}
+ const growth=smooth(phase,.26,.68);
+ for(const [a,b] of heroLearned){const A=heroInner[a],B=heroInner[b];ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.quadraticCurveTo((A.x+B.x)/2,(A.y+B.y)/2-12,B.x,B.y);ctx.strokeStyle='#13a2b5'+Math.round(growth*130).toString(16);ctx.lineWidth=.65+growth*1.2;ctx.stroke();if(growth>.2){ctx.beginPath();ctx.arc((A.x+B.x)/2,(A.y+B.y)/2-12,2+growth*2,0,TAU);ctx.fillStyle='#49c0ca';ctx.fill()}}
+ if(forward&&phase>.20&&phase<.73){for(let i=0;i<heroLearned.length;i++){const [a,b]=heroLearned[i],A=heroInner[a],B=heroInner[b];heroSlimeTrail(A,B,(i%2?.09:-.09),smooth(phase,.2+i*.02,.54+i*.02),'#1ba6b8')}}
  for(const p of heroInner){const local=.5+.5*Math.sin(t*.8+p.x*.02+p.y*.013),r=(1.05+p.w*1.4+local*.28)*(1+(.04*active));ctx.beginPath();ctx.arc(p.x,p.y,r,0,TAU);ctx.fillStyle='#697274'+Math.round(125+local*35).toString(16);ctx.fill();if(p.w>.9){ctx.beginPath();ctx.arc(p.x,p.y,r+2.2,0,TAU);ctx.strokeStyle='#a7b6b86a';ctx.lineWidth=.65;ctx.stroke()}}
  for(const [a,b] of heroEdgeSpec){const A=core[a],B=core[b],hot=(forward&&a===0)||(!forward&&b===0)||a===4||b===4;ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.setLineDash(hot?[]:[4,8]);ctx.lineDashOffset=(forward?-1:1)*t*18;ctx.strokeStyle=hot?'#4c858e99':'#7a838555';ctx.lineWidth=hot?1.8:1.1;ctx.stroke()}
  ctx.setLineDash([]);for(let i=0;i<22;i++){const [a,b]=heroEdgeSpec[i%heroEdgeSpec.length],A=core[a],B=core[b];let q=((i*.137)+active*(.54+.02*(i%5)))%1;if(q<0)q+=1;const x=A.x+(B.x-A.x)*q,y=A.y+(B.y-A.y)*q;ctx.beginPath();ctx.arc(x,y,mini?3.1:4.5,0,TAU);ctx.fillStyle=core[b].c;ctx.shadowColor=core[b].c+'88';ctx.shadowBlur=7;ctx.fill();ctx.shadowColor='transparent'}
