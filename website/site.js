@@ -4,9 +4,11 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const svg = id => `<svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><use href="#${id}"/></svg>`;
 const strings = {
- skip:['跳到正文','Skip to content'], nav1:['产品演示','Demo'], nav2:['连接设备','Devices'], nav3:['快速上手','Quick start'], nav4:['常见问题','FAQ'],
- download:['下载体验版','Download'],h1:['让每个节点','Every node'],accent:['汇成一张网','becomes one network.'],
- sub:['从一滴水开始，沿着消息和任务汇聚成网。','Start as a drop. Flow through work. Become a network.'],
+ skip:['跳到正文','Skip to content'], nav1:['产品演示','Demo'], navWhy:['协作逻辑','How it flows'], nav2:['连接设备','Devices'], nav3:['快速上手','Quick start'], nav4:['常见问题','FAQ'],
+ download:['下载体验版','Download'],h1:['人类给出问题','Human gives the question'],accent:['节点汇成产物','nodes become the artifact'],
+ sub:['人类节点提供信源，Bot 吸收信息，水流穿过网络，最后汇成可验收的产物。','A human node provides the source. Bots absorb the signal. Water flows through the network and becomes a verifiable artifact.'],
+ whyEyebrow:['NETWORK LOGIC','NETWORK LOGIC'],whyTitle:['让信息在节点之间收敛','Let information converge between nodes'],whySub:['一个人类节点给出问题，Bot 节点吸收上下文，最终留下可以验收的产物。','One human node gives the question. Bot nodes absorb context. The result is something you can review.'],
+ whySource:['人类是信源','Human is the source'],whySourceSub:['问题从这里出发','The question starts here'],whyAbsorb:['Bot 吸收信息','Bots absorb information'],whyAbsorbSub:['每个运行时保持自己的身份','Each runtime keeps its identity'],whyReduce:['不确定性收敛','Uncertainty contracts'],whyReduceSub:['消息、任务和证据互相校验','Messages, tasks and evidence cross-check'],whyArtifact:['水滴汇成产物','Drops become an artifact'],whyArtifactSub:['最后交给人类验收','A human accepts the result'],
  try:['打开工作台','Open workspace'],watch:['观看演示','See it in action'],
  code:['开始汇聚！','Flow is moving!'],test:['网络已形成！','Network formed!'],
  runtimes:['运行时预览','Runtime preview'],demoTitle:['从一句话，到一份交付','From a brief to a result'],
@@ -49,6 +51,22 @@ const cases=[
  {name:['调研周报','Research brief'],request:['把本周收集的用户反馈归类，整理成一份周报。','Group this week’s feedback and turn it into a short brief.'],workers:[['探卷','Tanya'],['知简','Jian']],roles:[['研究助手','Researcher'],['文档助手','Writer']],owners:['Grok Bot','DSH'],tasks:[['归类用户反馈','Group feedback'],['整理调研周报','Write the brief']],work:[['已将 28 条反馈归为三类，发你整理。','I grouped 28 comments into three themes. Over to you.'],['周报已写好，附上了每类反馈的原始出处。','The report includes sources for every theme.']],result:['28 条反馈集中在搜索、通知和同步，其中搜索相关的有 13 条。','The 28 comments cover search, notifications and sync. 13 concern search.'],file:['用户反馈周报.md','Weekly brief.md']},
  {name:['副屏窗口排查','Display diagnostics'],request:['帮我查查窗口为什么没有在副屏上打开，先给建议。','Find out why the window missed the second display. Suggest a fix first.'],workers:[['巡脉','Xun'],['筑桥','Qiao']],roles:[['运维助手','Operations'],['编程助手','Developer']],owners:['Codex','OpenCode'],tasks:[['核对显示器配置','Check displays'],['整理修复建议','Suggest a fix']],work:[['上次保存的坐标在副屏范围之外，请核对恢复逻辑。','The saved position falls outside the display. Please check the restore logic.'],['建议启动时先校验可见区域，窗口越界时回到主屏。','Check the visible area on launch and fall back to the main screen.']],result:['示例中的窗口坐标已越界。建议先校验屏幕边界，设备配置未改动。','The example position is out of bounds. Validate it before restoring. No device settings changed.'],file:['副屏排查建议.md','Display notes.md']}
 ];
+const waterFeatures={
+ source:{kicker:['01 · 信源','01 · SOURCE'],title:['先有一个清晰的人类问题','Start with one clear human question'],body:['人类节点不是旁观者，而是网络里的信源。问题、约束和验收标准从这里注入。','The human node is the source of the network. The question, constraints and acceptance criteria enter here.'],metric:['1 条主问题','1 source question'],note:['主会话保留上下文','The main conversation keeps the context']},
+ absorb:{kicker:['02 · 吸收','02 · ABSORB'],title:['不同运行时，各自吸收一段信息','Each runtime absorbs a different piece'],body:['Codex、Grok Bot、Claude Code 或 DSH 保持原生身份，只吸收它能负责的那段信息。','Codex, Grok Bot, Claude Code and DSH keep their native identities, absorbing only the part they can own.'],metric:['3 个独立节点','3 independent nodes'],note:['身份不跨 Harness 继承','Identity never crosses a Harness']},
+ reduce:{kicker:['03 · 熵减','03 · REDUCE'],title:['水滴越多，候选答案越少','More drops. Fewer unknowns.'],body:['消息、任务状态和交付证据沿着连接回流。每一次确认都会让网络更接近一个确定结果。','Messages, task states and evidence flow back through the links. Every confirmation moves the network closer to a definite result.'],metric:['熵减中','Entropy reducing'],note:['每条证据都能回到来源','Every proof points back to its source']},
+ artifact:{kicker:['04 · 产物','04 · ARTIFACT'],title:['水滴汇成一份可以验收的产物','Drops become a result you can accept'],body:['代码、报告、测试记录或设计稿汇聚到产物节点。人类保留最后的判断权。','Code, reports, test records or designs gather at the artifact node. The human keeps the final say.'],metric:['1 个可交付物','1 verifiable artifact'],note:['交付完成后再回流','The result can flow back for the next question']}
+};
+function waterFeatureDiagram(key){
+ return `<div class="waterFeatureDiagram" data-water-diagram="${key}" aria-hidden="true"><span class="wfSourceDrop"></span><i class="wfLine wfLineA"></i><i class="wfLine wfLineB"></i><i class="wfLine wfLineC"></i><span class="wfBotDrop wfBotOne"></span><span class="wfBotDrop wfBotTwo"></span><span class="wfBotDrop wfBotThree"></span><span class="wfArtifactDrop"></span><div class="wfArtifactMark">✓</div></div>`
+}
+function renderWaterFeature(key='source'){
+ const panel=$('#waterFeaturePanel');if(!panel)return
+ const item=waterFeatures[key]||waterFeatures.source
+ panel.dataset.feature=key
+ panel.innerHTML=`<div class="waterFeatureCopy"><span class="waterFeatureKicker">${tr(item.kicker)}</span><h3>${tr(item.title)}</h3><p>${tr(item.body)}</p><div class="waterFeatureProof"><strong>${tr(item.metric)}</strong><span>${tr(item.note)}</span></div></div>${waterFeatureDiagram(key)}`
+ $$('.waterFeatureTabs [data-water-feature]').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.waterFeature===key)))
+}
 let lang=location.search.includes('lang=en')?1:0;
 const tr=v=>Array.isArray(v)?v[lang]:strings[v][lang];
 const small=()=>matchMedia('(max-width:650px)').matches;
@@ -59,7 +77,7 @@ function toggleMenu(open){
 }
 function applyLanguage(){
  document.documentElement.lang=lang?'en':'zh-CN';
- document.title=lang?'PeerNode · Every node, one network.':'PeerNode · 让每个节点汇成一张网';
+ document.title=lang?'PeerNode · From source to artifact.':'PeerNode · 从人类信源到可交付产物';
  $$('[data-text]').forEach(el=>el.textContent=tr(el.dataset.text));
  $('#langToggle span').textContent=lang?'中文':'EN';
  $('#langToggle').setAttribute('aria-label',lang?'简体中文':'English');
@@ -71,9 +89,10 @@ function applyLanguage(){
  $('#answers').innerHTML=faq.map(([q,a],i)=>`<details ${previous[i]?'open':''}><summary>${tr(q)}${svg('plus')}</summary><p>${tr(a)}</p></details>`).join('');
  $('#steps').innerHTML=guide.map(([q,a],i)=>`<div><i>${i+1}</i><strong>${tr(q)}</strong>${tr(a)}</div>`).join('');
  $('#hostResult').textContent='';
- if(!lang)$('.sub').innerHTML='把不同电脑上的 Bot 连成一支团队，<span class="msecond">一句话派活，随时看进度。</span>';
- draw();document.dispatchEvent(new Event('pnLang'));
+ if(!lang)$('.sub').innerHTML='人类节点提供信源，Bot 吸收信息，水流穿过网络，最后汇成可验收的产物。';
+ renderWaterFeature($('.waterFeatureTabs [aria-selected=true]')?.dataset.waterFeature||'source');draw();document.dispatchEvent(new Event('pnLang'));
 }
+$$('[data-water-feature]').forEach(button=>button.addEventListener('click',()=>renderWaterFeature(button.dataset.waterFeature)));
 $('#langToggle').onclick=()=>{lang=1-lang;applyLanguage()};
 $('#menu').onclick=()=>toggleMenu(!$('#nav').classList.contains('open'));
 document.addEventListener('click',e=>{if(!e.target.closest('#menu'))toggleMenu(false)});
@@ -373,6 +392,7 @@ if('IntersectionObserver'in window){
    if(!el.animate||document.hidden)continue;
    const targets=el.matches('.platforms')?el.querySelectorAll('.logos>span'):
     el.matches('#product')?el.querySelectorAll('.eyebrow,h2,.support,.scenario,.showcase'):
+    el.matches('.waterWhy')?el.querySelectorAll('.waterWhyHead,.waterFeatureShell'):
     el.matches('.connectInner')?el.querySelectorAll('.connectArt,.connectText>.eyebrow,.connectText>h2,.support,.machine,.link'):
     el.matches('#faq')?el.querySelectorAll('.questionTitle,details'):el.querySelectorAll('h2,.btn');
    targets.forEach((item,i)=>{
@@ -381,7 +401,7 @@ if('IntersectionObserver'in window){
    })
   }
  },{threshold:.12});
- $$('.platforms,#product,.connectInner,#faq,.outro').forEach(el=>inView.observe(el));
+ $$('.platforms,#product,.waterWhy,.connectInner,#faq,.outro').forEach(el=>inView.observe(el));
 }
 function syncPulse(){
  if(!heroFlow)return;
@@ -398,5 +418,5 @@ $('#answers').addEventListener('toggle',e=>{
  }
 },true);
 
-applyLanguage();
+renderWaterFeature('source');applyLanguage();
 })();

@@ -16,7 +16,7 @@ const elastic=v=>v>=1?1:v<=0?0:1-Math.exp(-6*v)*cos(10*v);
 const pop=(time,start,len=.62)=>elastic((time-start)/len);
 const palette=['#536cc8','#ec6529','#188572','#916ac1','#dd8751','#368cbb'];
 const ink='#2c302f',orange='#eb6024';
-const modes=[['一起干活','one team.'],['分头开工','split tasks.'],['并行协作','in sync.'],['交付成果','deliver.']];
+const modes=[['吸收信息','absorb signal.'],['降低不确定性','reduce uncertainty.'],['汇成产物','become an artifact.'],['继续回流','flow back.']];
 const crew=[
  ['codex','Codex','#547bd6','#d6e6fc','#6586ca','编写代码','Writing code'],
  ['claude','Claude Code','#ec8255','#ffe2c6','#ee9c76','审查变更','Reviewing'],
@@ -219,12 +219,16 @@ function headline(t){
 }
 const networkMode=true;
 const netNodes=[
- {x:600,y:72,c:'#ee652b',r:25},{x:315,y:163,c:'#557bd5',r:22},{x:885,y:163,c:'#2f9d89',r:22},
- {x:145,y:292,c:'#9468c5',r:19},{x:1055,y:292,c:'#e2a42f',r:19},
- {x:445,y:320,c:'#3b9cbb',r:20},{x:755,y:320,c:'#627eac',r:20}
+ {x:110,y:205,c:'#2d6cdf',r:30,label:'人类',en:'Human',kind:'source'},
+ {x:360,y:92,c:'#159fbd',r:22,label:'Codex',en:'Codex',kind:'bot'},
+ {x:360,y:205,c:'#6d65cf',r:22,label:'DSH',en:'DSH',kind:'bot'},
+ {x:360,y:318,c:'#1c9a83',r:22,label:'Grok',en:'Grok',kind:'bot'},
+ {x:675,y:205,c:'#3b7fb9',r:27,label:'共识',en:'Consensus',kind:'sink'},
+ {x:1008,y:205,c:'#e2a42f',r:31,label:'产物',en:'Artifact',kind:'product'}
 ];
-const netEdges=[[0,1],[0,2],[1,3],[1,5],[2,4],[2,6],[5,6],[0,5],[0,6],[1,2]];
-const netParticles=Array.from({length:22},(_,i)=>({edge:i%netEdges.length,phase:(i*.173)%1,speed:.11+(i%5)*.018,dir:i%2?1:-1,c:i%3}));
+const netEdges=[[0,1],[0,2],[0,3],[1,4],[2,4],[3,4],[4,5]];
+const netParticles=Array.from({length:28},(_,i)=>({edge:i%netEdges.length,phase:(i*.137)%1,speed:.11+(i%5)*.018,c:i%3}));
+
 function netPoint(a,b,t){return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}}
 function waterDot(x,y,r,c,o=1){
  ctx.save();ctx.globalAlpha=o;ctx.translate(x,y)
@@ -232,30 +236,39 @@ function waterDot(x,y,r,c,o=1){
  ctx.beginPath();ctx.ellipse(-r*.22,-r*.43,r*.18,r*.11,-.5,0,TAU);ctx.fillStyle='#ffffff99';ctx.fill()
  ctx.restore()
 }
+function artifact(x,y,r,c,o=1){
+ ctx.save();ctx.globalAlpha=o;
+ round(x-r*1.45,y-r*.76,r*2.9,r*1.52,12,'#fffefa',c,1.7);
+ waterDot(x-r*.88,y,r*.30,c,.94);waterDot(x-r*.47,y-r*.22,r*.18,c,.62);
+ ctx.beginPath();ctx.moveTo(x-r*.05,y);ctx.lineTo(x+r*.15,y+r*.18);ctx.lineTo(x+r*.58,y-r*.28);ctx.strokeStyle=c;ctx.lineWidth=2.4;ctx.lineCap='round';ctx.stroke();
+ ctx.restore()
+}
 function networkRender(t){
  const cycle=((t%8)+8)%8,forward=cycle<4,phase=forward?cycle/4:(cycle-4)/4;
  const grow=S(t,0,.8),flow=forward?phase:1-phase;
  ctx.save();ctx.globalAlpha=grow;
- const nodes=netNodes.map((n,i)=>({x:mini?n.x*.5:n.x,y:mini?n.y*.95:n.y,c:n.c,r:(mini?.68:1)*n.r*(i===0?1+.13*S(phase,0,.9):1)}));
+ const nodes=netNodes.map((n,i)=>({x:mini?n.x*.5:n.x,y:mini?n.y*.95:n.y,c:n.c,label:n.label,en:n.en,kind:n.kind,r:(mini?.68:1)*n.r*(i===4?1+.11*S(phase,0,.9):1)}));
  for(const [a,b] of netEdges){
   const p=nodes[a],q=nodes[b];
-  ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle='#8393b95c';ctx.lineWidth=mini?1.1:1.7;ctx.setLineDash([4,8]);ctx.lineDashOffset=(forward?-1:1)*t*18;ctx.stroke();
+  ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=forward?'#5e9da987':'#687aa687';ctx.lineWidth=mini?1.2:1.8;ctx.setLineDash([4,8]);ctx.lineDashOffset=(forward?-1:1)*t*18;ctx.stroke();
  }
  ctx.setLineDash([]);
  for(const p of netParticles){
   const [a,b]=netEdges[p.edge],u=nodes[a],v=nodes[b];
   let q=(p.phase+flow*(.54+p.speed*.7))%1;if(q<0)q+=1;
-  const pos=netPoint(u,v,q),rr=mini?4.4:6.2;
+  const pos=netPoint(u,v,q),rr=mini?4.1:6.3;
   waterDot(pos.x,pos.y,rr,[nodes[a].c,nodes[b].c,'#f4b044'][p.c],.48+.35*Math.sin(t*3+p.phase*9));
  }
  nodes.forEach((n,i)=>{
-  ctx.beginPath();ctx.arc(n.x,n.y,n.r+8+Math.sin(t*2+i)*1.5,0,TAU);ctx.strokeStyle=n.c+'42';ctx.lineWidth=1.6;ctx.stroke();
-  waterDot(n.x,n.y,n.r*.48,n.c,.96);
-  if(i===0||i===1||i===2)word(i===0?'司枢':i===1?'Codex':'DSH',n.x,n.y+n.r+24,mini?10:13,560,'#424c54');
+  if(n.kind==='product')artifact(n.x,n.y,n.r*.72,n.c,.98);
+  else {ctx.beginPath();ctx.arc(n.x,n.y,n.r+8+Math.sin(t*2+i)*1.5,0,TAU);ctx.strokeStyle=n.c+'48';ctx.lineWidth=1.6;ctx.stroke();waterDot(n.x,n.y,n.r*.48,n.c,.96)}
+  if(!mini||i===0||i===4||i===5)word(en?n.en:n.label,n.x,n.y+n.r+24,mini?10:13,560,'#424c54');
  });
- const w=mini?146:228,h=mini?23:32,cx=mini?300:600,cy=mini?25:38;
+ const w=mini?170:252,h=mini?24:34,cx=mini?300:600,cy=mini?25:38;
  round(cx-w/2,cy-h/2,w,h,999,'#fffefa',forward?'#2f8490':'#596da5',1.2);
  word(forward?'百川东到海':'何时复西归',cx,cy,mini?10:14,620,forward?'#2f7180':'#596da5');
+ const labelX=mini?300:600,labelY=mini?390:372;
+ word(forward?(en?'Human source → artifact':'人类信源 → 产物'):(en?'Artifact → source':'产物回流 → 人类'),labelX,labelY,mini?10:12,560,forward?'#347d87':'#596da5');
  ctx.restore();
 }
 
