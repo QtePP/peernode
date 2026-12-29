@@ -16,7 +16,7 @@ const elastic=v=>v>=1?1:v<=0?0:1-Math.exp(-6*v)*cos(10*v);
 const pop=(time,start,len=.62)=>elastic((time-start)/len);
 const palette=['#536cc8','#ec6529','#188572','#916ac1','#dd8751','#368cbb'];
 const ink='#2c302f',orange='#eb6024';
-const modes=[['吸收信息','absorb signal.'],['降低不确定性','reduce uncertainty.'],['汇成产物','become an artifact.'],['继续回流','flow back.']];
+const modes=[['建立本地连接','connect locally.'],['降低不确定性','reduce uncertainty.'],['找到更短路径','find shorter paths.'],['留下新突触','leave new synapses.']];
 const crew=[
  ['codex','Codex','#547bd6','#d6e6fc','#6586ca','编写代码','Writing code'],
  ['claude','Claude Code','#ec8255','#ffe2c6','#ee9c76','审查变更','Reviewing'],
