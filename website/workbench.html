@@ -4295,6 +4295,22 @@ body.paper-ui #main>.pnHm {
 .pnHmNav button:last-child{margin-left:4px}
 .pnHmMoving,.pnHmMoving *{cursor:grabbing!important}
 @media(prefers-reduced-motion:reduce){.pnHmPortrait,.pnHmFace{transition:none}}
+/* PeerNode official water language. Every human and Bot is a drop. */
+.pnHm .pnHmMe,.pnHm .pnHmBot{width:var(--water-size,96px);height:var(--water-size,96px)}
+.pnHm .pnHmFace{display:grid;place-items:center;border:0;background:transparent;border-radius:0;box-shadow:none;overflow:visible}
+.pnHm .pnHmFace:after{display:none}
+.pnHm .pnHmPortrait,.pnHm .pnWater{width:100%;height:100%;border-radius:0;overflow:visible;filter:drop-shadow(0 9px 9px #1b6f8222);transition:filter .25s ease,transform .25s ease}
+.pnHm .pnHmIdentity:hover .pnWater,.pnHm .pnHmBot:hover .pnWater{filter:drop-shadow(0 12px 12px #17677d35);transform:translateY(-3px) scale(1.035)}
+.pnHm .pnWaterPath{transform-origin:center;animation:pnWaterBreath 3.6s ease-in-out infinite}
+.pnHm .pnHmBot:nth-of-type(3n) .pnWaterPath{animation-delay:-1.2s}
+.pnHm .pnHmBot:nth-of-type(4n) .pnWaterPath{animation-delay:-2.1s}
+@keyframes pnWaterBreath{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
+.pnHmWaterParticle{fill:#3d9fca;opacity:.85;filter:drop-shadow(0 2px 3px #17677d55)}
+.pnHmFlowWords{position:absolute;top:78px;left:50%;z-index:3;transform:translateX(-50%);padding:6px 15px;border:1px solid #80abb830;border-radius:999px;background:#fffff4d9;color:#326578;font:600 13px/1.2 "Kaiti SC",STKaiti,Georgia,serif;letter-spacing:.35px;box-shadow:0 3px 12px #277a8c0c;pointer-events:none;white-space:nowrap}
+.pnHmFlowWords[data-flow="return"]{color:#536a9a;border-color:#7489c232}
+.pnHmFlowWords small{margin-left:6px;color:#7b8580;font:500 10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:0}
+@media(prefers-reduced-motion:reduce){.pnHm .pnWaterPath{animation:none}.pnHmFlowWords{transition:none}}
+
 
 
 /* Shared chrome and directory */
@@ -16848,6 +16864,90 @@ const pnMapView=(()=>{
 })()
 function pnHumanMap({human,bots,links}){return pnMapView.markup({human,bots,links})}
 function pnMapAfter(){pnMapView.mount()}
+
+/* Water network overlay. Message volume changes drop size. Flow reverses every cycle. */
+const pnWaterColors=['#326bd0','#159fbd','#6d65cf','#1c9a83','#3b7fb9','#8b69c5']
+function pnWaterDrop(color,uid){
+ const c=color||pnWaterColors[0],id='pnWaterGradient-'+String(uid||'node').replace(/[^a-zA-Z0-9_-]/g,'')
+ return '<svg viewBox="0 0 100 112" class="pnWater" aria-hidden="true" focusable="false">'+
+  '<defs><linearGradient id="'+id+'" x1="20%" y1="8%" x2="82%" y2="92%"><stop offset="0" stop-color="#eefaff" stop-opacity=".96"/><stop offset=".18" stop-color="'+c+'" stop-opacity=".98"/><stop offset=".75" stop-color="'+c+'" stop-opacity=".93"/><stop offset="1" stop-color="#095d91" stop-opacity=".98"/></linearGradient></defs>'+
+  '<path class="pnWaterPath" d="M50 4C73 34 92 52 92 73C92 96 73 108 50 108C27 108 8 96 8 73C8 52 27 34 50 4Z" fill="url(#'+id+')" stroke="#d9f6ff" stroke-opacity=".62" stroke-width="1.4"/>'+
+  '<path d="M28 40C37 24 48 16 54 11C47 28 39 42 33 56C28 68 23 76 18 79C17 64 21 51 28 40Z" fill="#ffffff" fill-opacity=".43"/>'+
+  '<ellipse cx="38" cy="42" rx="8" ry="4" transform="rotate(-42 38 42)" fill="#fff" fill-opacity=".88"/>'+
+  '<ellipse cx="63" cy="64" rx="3.2" ry="2.1" transform="rotate(-38 63 64)" fill="#fff" fill-opacity=".68"/>'+
+  '<rect x="32" y="66" width="6" height="16" rx="3" fill="#fff7d9"/><rect x="62" y="66" width="6" height="16" rx="3" fill="#fff7d9"/>'+
+ '</svg>'
+}
+function pnWaterVolume(human,bots,links){
+ const out=new Map([[human.id,1]])
+ for(const b of bots)out.set(b.id,1)
+ for(const l of links){const n=Number(l.count);if(!(n>0))continue;out.set(l.from,(out.get(l.from)||0)+n);out.set(l.to,(out.get(l.to)||0)+n)}
+ return out
+}
+function pnWaterSize(volume,base){return Math.round((base||58)+Math.min(44,Math.sqrt(Math.max(0,volume))*8))}
+function pnWaterHumanMap({human,bots,links}){
+ const volume=pnWaterVolume(human,bots,links)
+ let out=pnMapView.markup({human,bots,links})
+ const humanSize=pnWaterSize(volume.get(human.id)||1,58)
+ out=out.replace(/<svg viewBox="0 0 148 148" class="pnHmPortrait"[\s\S]*?<\/svg>/,pnWaterDrop('#2d6cdf','human'))
+ out=out.replace(/<div class="pnHmNode pnHmMe"([^>]*)>/,'<div class="pnHmNode pnHmMe" style="--water-size:'+humanSize+'px"$1>')
+ let index=0
+ out=out.replace(/<span class="pnHmFace">[\s\S]*?<\/span>/g,()=>{
+  const b=bots[index++]||bots[0]
+  const size=pnWaterSize(volume.get(b?.id)||1,31)
+  const color=pnWaterColors[(index-1)%pnWaterColors.length]
+  return '<span class="pnHmFace" style="--water-size:'+size+'px" data-water-volume="'+String(volume.get(b?.id)||1)+'">'+pnWaterDrop(color,'bot-'+(b?.id||index))+'</span>'
+ })
+ for(const b of bots){
+  const id=esc(b.id),size=pnWaterSize(volume.get(b.id)||1,31),count=volume.get(b.id)||1
+  out=out.replace('data-node="'+id+'"','data-node="'+id+'" data-water-volume="'+count+'" style="--water-size:'+size+'px"')
+ }
+ return out.replace('<section class="pnHm ','<section class="pnHm pnHmWater ')
+}
+function pnWaterFlowMount(){
+ const root=document.querySelector('#main .pnHmWater')
+ if(!root)return
+ const svg=root.querySelector('.pnHmLines')
+ if(!svg)return
+ let words=root.querySelector('.pnHmFlowWords')
+ if(!words){words=document.createElement('div');words.className='pnHmFlowWords';words.setAttribute('aria-live','polite');root.append(words)}
+ if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches){words.textContent='百川东到海 · 水滴节点';return}
+ words.innerHTML='百川东到海<small>汇聚</small>';words.dataset.flow='forward'
+ svg.querySelectorAll('.pnHmWaterParticle').forEach(n=>n.remove())
+ const ns='http://www.w3.org/2000/svg'
+ const paths=[...svg.querySelectorAll('.pnHmFlow,.pnHmStatic')]
+ paths.forEach((path,i)=>{
+  const d=path.getAttribute('d')||''
+  const volume=Number(path.closest('.pnHmLink')?.getAttribute('data-water-volume')||1)
+  for(let j=0;j<2;j++){
+   const particle=document.createElementNS(ns,'circle')
+   particle.setAttribute('class','pnHmWaterParticle')
+   particle.setAttribute('r',String(Math.min(5.5,2.8+Math.sqrt(volume)*.42)))
+   particle.setAttribute('fill',pnWaterColors[(i+j)%pnWaterColors.length])
+   const motion=document.createElementNS(ns,'animateMotion')
+   motion.setAttribute('dur','8s')
+   motion.setAttribute('repeatCount','indefinite')
+   motion.setAttribute('begin',String((i*.36+j*1.9).toFixed(2))+'s')
+   motion.setAttribute('path',d)
+   motion.setAttribute('keyPoints','0;1;0')
+   motion.setAttribute('keyTimes','0;0.5;1')
+   motion.setAttribute('calcMode','linear')
+   particle.append(motion);svg.append(particle)
+  }
+ })
+ if(root._pnWaterFrame)cancelAnimationFrame(root._pnWaterFrame)
+ const start=performance.now()
+ const tick=now=>{
+  if(!document.body.contains(root))return
+  const phase=((now-start)/1000)%8,forward=phase<4
+  words.innerHTML=(forward?'百川东到海':'何时复西归')+'<small>'+(forward?'汇聚':'回流')+'</small>'
+  words.dataset.flow=forward?'forward':'return'
+  root._pnWaterFrame=requestAnimationFrame(tick)
+ }
+ root._pnWaterFrame=requestAnimationFrame(tick)
+}
+function pnHumanMap({human,bots,links}){return pnWaterHumanMap({human,bots,links})}
+function pnMapAfter(){pnMapView.mount();pnWaterFlowMount()}
 
 
 // Local preview. Only the host-supplied roster can supply a destination.
