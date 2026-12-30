@@ -1,0 +1,10 @@
+{
+  "install": "[ ! -d '/agent/repos/peernode' ] || cd '/agent/repos/peernode' || exit $?\ncd packages/peer-node\nnpm ci --ignore-scripts",
+  "start": "[ ! -d '/agent/repos/peernode' ] || cd '/agent/repos/peernode' || exit $?\ncd apps/plaza\nexport OPEN_BROWSER=0\nexec ./start.sh",
+  "ports": [
+    {
+      "name": "plaza",
+      "port": 3888
+    }
+  ]
+}
